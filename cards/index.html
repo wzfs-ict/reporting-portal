@@ -11,16 +11,18 @@
          The page-2 component already sets --p2-scale / --p2-pad inline based on
          award count, but the built CSS never consumed --p2-scale, so fonts never
          shrank. These overrides wire both variables into the page-2 rules.
+         The 0.8 floor keeps shrunk pages legible (~7pt certs) while still
+         fitting 35+ awards on one A4 page.
          Fold into source CSS at next rebuild, then remove this block. */
-      .rc-p2-banner-title{font-size:calc(15pt * var(--p2-scale,1))}
-      .rc-p2-banner-sub{font-size:calc(9.5pt * var(--p2-scale,1))}
-      .rc-p2-student-strip{font-size:calc(10pt * var(--p2-scale,1))}
-      .rc-p2-section-title{font-size:calc(10.5pt * var(--p2-scale,1))}
-      .rc-p2-sp-name,.rc-p2-sp-points{font-size:calc(8.8pt * var(--p2-scale,1))}
-      .rc-p2-cert-name{font-size:calc(9pt * var(--p2-scale,1))}
-      .rc-p2-cert-type{font-size:calc(7.8pt * var(--p2-scale,1))}
+      .rc-p2-banner-title{font-size:calc(15pt * max(var(--p2-scale,1),0.8))}
+      .rc-p2-banner-sub{font-size:calc(9.5pt * max(var(--p2-scale,1),0.8))}
+      .rc-p2-student-strip{font-size:calc(10pt * max(var(--p2-scale,1),0.8))}
+      .rc-p2-section-title{font-size:calc(10.5pt * max(var(--p2-scale,1),0.8))}
+      .rc-p2-sp-name,.rc-p2-sp-points{font-size:calc(8.8pt * max(var(--p2-scale,1),0.8))}
+      .rc-p2-cert-name{font-size:calc(9pt * max(var(--p2-scale,1),0.8))}
+      .rc-p2-cert-type{font-size:calc(7.8pt * max(var(--p2-scale,1),0.8))}
       .rc-p2-cert-cell{gap:calc(.8mm * var(--p2-pad,1))}
-      .rc-p2-placeholder{font-size:calc(10pt * var(--p2-scale,1))}
+      .rc-p2-placeholder{font-size:calc(10pt * max(var(--p2-scale,1),0.8))}
     </style>
   </head>
   <body>
