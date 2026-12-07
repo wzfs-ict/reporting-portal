@@ -9,7 +9,7 @@
 // ─────────────────────────────────────────────────────────────
 const PD = () => ({
   sitePath: "/sites/WZFSPDE",
-  lists: { goals: "PDE Goals", students: "PDE Students", settings: "PDE Settings" },
+  lists: { goals: "PDE Goals", students: "PDE Students", settings: "PDE Settings", cards: "PDE Cards" },
   studentGroup: "PDE Students",
   advisorEntryGrades: ["G1", "G2", "G3", "G4", "G5"],       // advisors enter goals for these grades
   coreSubjects: "chinese|english|literature|grammar|reading|written|writing|ielts|math|science|biology|chemistry|physics",
@@ -17,7 +17,7 @@ const PD = () => ({
   ...(C.pde || {}), ...((S.settings && S.settings.pde) || {}),
 });
 const selfEntryGrades = () => P().grades.filter((g) => !PD().advisorEntryGrades.includes(g));
-S.pde = { siteId: "", siteUrl: "", lists: {}, goals: [], students: [], subjects: {}, settingsItem: null, err: null, loaded: false };
+S.pde = { siteId: "", siteUrl: "", lists: {}, goals: [], students: [], cards: [], subjects: {}, settingsItem: null, err: null, loaded: false };
 
 const pdeItems = (list) => `/sites/${S.pde.siteId}/lists/${S.pde.lists[PD().lists[list]].id}/items`;
 async function pdeRead(list) {
@@ -30,13 +30,14 @@ async function loadPde() {
     const site = await graph("GET", `/sites/${C.siteHostname}:${PD().sitePath}?$select=id,webUrl`);
     S.pde.siteId = site.id; S.pde.siteUrl = site.webUrl;
     S.pde.lists = Object.fromEntries((await graphAll(`/sites/${site.id}/lists?$select=id,displayName,webUrl`)).map((l) => [l.displayName, l]));
-    const [goals, students, settings] = await Promise.all([pdeRead("goals"), pdeRead("students"), pdeRead("settings")]);
+    const [goals, students, settings, cards] = await Promise.all([pdeRead("goals"), pdeRead("students"), pdeRead("settings"), pdeRead("cards")]);
     S.pde.settingsItem = settings.find((x) => x.f.Title === "subjects") || null;
     let js = {}; try { js = S.pde.settingsItem ? JSON.parse(S.pde.settingsItem.f.Json || "{}") : {}; } catch (_) {}
     S.pde.subjects = js.grades || {}; S.pde.term = js.academicYear ? { academicYear: js.academicYear, semester: js.semester } : null;
     // Bobaes can't read the marks site's settings, so the current term travels with the PDE settings.
     if (S.studentMode !== false && S.pde.term && !S.settingsItem) S.settings = { ...S.settings, ...S.pde.term };
     S.pde.goals = goals.filter((x) => inTerm(x.f));
+    S.pde.cards = cards.filter((x) => inTerm(x.f));
     S.pde.students = students;
     S.pde.loaded = true;
   } catch (e) { S.pde.err = e; S.pde.loaded = false; }
@@ -113,7 +114,8 @@ function viewMyGoals(main) {
     <div class="stats"><div class="stat"><div class="k">Goals set</div><div class="v" id="goalCount">${done} / ${subs.length}</div></div></div>
     ${!subs.length ? notice("warn", "Your subjects haven't been set up yet. Please tell your advisor.") : ""}
     <div class="class-grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${subs.map((s) => goalCard(st, s, "bobae")).join("")}</div>
-    <p class="small muted" style="margin-top:14px">Only you, your teachers and your advisor can see your goals.</p>`;
+    ${myCardsHtml(st.Title)}
+    <p class="small muted" style="margin-top:14px">Only you, your teachers and your advisor can see your goals and your cards.</p>`;
   bindGoalCards(main, "Bobae");
   const pv = $("#pvBobae"); if (pv) pv.onchange = (e) => { S.previewStudent = e.target.value; render(); };
 }
@@ -197,6 +199,105 @@ function viewPdeGoals(box) {
   }));
 }
 
+// ── Behaviour cards (yellow / green) ───────────────────────────
+// Policy: Level 2 = 1 yellow card · Level 3 = 3 (HOD/leadership) · Level 4 = 5 (Principal/VP).
+// Green = one positive card. Counts reset each semester. Award links (criteria doc):
+// Excellent Behaviour needs no yellow cards; green cards build toward Bronze 25 / Silver 50 / Gold 75 / Platinum 150.
+const yellowTotal = (sid) => S.pde.cards.filter((c) => c.f.StudentID === sid && c.f.CardType === "Yellow").reduce((t, c) => t + (Number(c.f.Level) || 1), 0);
+const greenTotal = (sid) => S.pde.cards.filter((c) => c.f.StudentID === sid && c.f.CardType === "Green").length;
+const cardMalpractice = (sid) => S.pde.cards.some((c) => c.f.StudentID === sid && c.f.CardType === "Yellow" && (Number(c.f.Level) || 1) >= 5);
+const GREEN_TIERS_ASC = [[25, "Bronze"], [50, "Silver"], [75, "Gold"], [150, "Platinum"]];
+const greenTier = (n) => { for (const [min, name] of GREEN_TIERS_ASC.slice().reverse()) if (n >= min) return name; return null; };
+const greenNext = (n) => GREEN_TIERS_ASC.find(([min]) => n < min) || null;
+const cardFlags = (sid) => {
+  const y = yellowTotal(sid), g = greenTotal(sid), out = [];
+  if (cardMalpractice(sid)) out.push(`<span class="badge bad" title="A level 4 offence (5 yellow cards) this semester">Academic awards blocked this semester</span>`);
+  if (y >= 1) out.push(`<span class="badge warn" title="${y} yellow card(s) this semester">Excellent Behaviour: not eligible</span>`);
+  const gt = greenTier(g), nx = greenNext(g);
+  out.push(gt ? `<span class="badge ok">Green Card Award: ${gt} (${g})</span>` : `<span class="badge">${g} green · next: ${nx[0]} at ${nx[1]}</span>`);
+  return out.join(" ");
+};
+// Share one card row with its bobae (read), keeping the list grants (owners + staff).
+async function shareCardWithStudent(itemId, email) {
+  if (!email) return;
+  try {
+    const api = (m, p, b, h) => spAt(S.pde.siteUrl, m, p, b, h);
+    const u = await api("POST", "web/ensureuser", { logonName: claims(lc(email)) });
+    const roles = (await api("GET", "web/roledefinitions?$select=Id,RoleTypeKind")).value;
+    const rid = roles.find((r) => r.RoleTypeKind === 2).Id;
+    const base = `web/lists(guid'${S.pde.lists[PD().lists.cards].id}')/items(${itemId})`;
+    await api("POST", `${base}/breakroleinheritance(copyRoleAssignments=true,clearSubscopes=false)`);
+    await api("POST", `${base}/roleassignments/addroleassignment(principalid=${u.Id},roledefid=${rid})`);
+  } catch (_) { /* the card still exists; only the student can't see it yet — rerun sync fixes nothing, re-share manually */ }
+}
+const myCardsHtml = (sid) => {
+  const cs = S.pde.cards.filter((c) => c.f.StudentID === sid).sort((a, b) => String(b.f.CardDate || "").localeCompare(String(a.f.CardDate || "")));
+  const y = yellowTotal(sid), g = greenTotal(sid);
+  return `<div class="card" style="margin-top:16px"><h3>My behaviour cards this semester</h3>
+    <p class="small">${cs.length ? `Yellow: <b>${y}</b> · Green: <b>${g}</b>` : "No cards this semester."}</p>
+    ${cs.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Card</th><th class="num">Count</th><th>Reason</th></tr></thead><tbody>
+      ${cs.map((c) => `<tr><td class="small">${esc(c.f.CardDate || "")}</td><td>${c.f.CardType === "Yellow" ? "🟨 Yellow" : "🟩 Green"}</td><td class="num">${c.f.CardType === "Yellow" ? (Number(c.f.Level) || 1) : 1}</td><td class="small">${esc(c.f.Reason || "")}</td></tr>`).join("")}
+    </tbody></table></div>` : ""}</div>`;
+};
+
+// Staff view: Behaviour cards section (inside the PDE tab)
+function viewPdeCards(box) {
+  if (!S.pde.loaded || !S.pde.lists[PD().lists.cards]) {
+    box.innerHTML = notice("warn", isAdmin()
+      ? `The cards list isn't set up yet${S.pde.err ? ` (${esc(S.pde.err.message)})` : ""}. Use <b>Setup → 7 · PDE site → Create the PDE lists</b> to add it, then run <b>Sync bobaes and apply permissions</b> again.`
+      : "Behaviour cards aren't open yet.");
+    return;
+  }
+  const grades = viewGrades().filter((g) => rosterFor(g).length);
+  if (!S.pdeCardGrade || !grades.includes(S.pdeCardGrade)) S.pdeCardGrade = grades[0] || "";
+  const g = S.pdeCardGrade, roster = g ? rosterFor(g) : [];
+  const canLog = g && (canAdvise(g) || isAdmin());
+  box.innerHTML = `
+    <h2>Behaviour cards <span class="badge ok">Live</span></h2>
+    <p class="small muted">Yellow and green cards for ${esc(P().semester)} ${esc(P().academicYear)} — counts reset each semester.
+      <b>Yellow:</b> level 2 = 1 card · level 3 = 3 cards (HOD / leadership) · level 4 = 5 cards (Principal / VP).
+      <b>Green:</b> one card per positive. Award links: Excellent Behaviour needs no yellow cards; green cards build toward Bronze 25, Silver 50, Gold 75, Platinum 150.</p>
+    ${grades.length > 1 ? `<label style="max-width:160px"><span>Grade</span><select id="cardGrade">${grades.map((x) => `<option ${x === g ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>` : ""}
+    ${g ? `<div class="table-wrap"><table><thead><tr><th>Bobae</th><th class="num">Yellow</th><th class="num">Green</th><th>Latest cards</th><th>Award eligibility</th>${canLog ? "<th></th>" : ""}</tr></thead><tbody>
+      ${roster.map((s) => { const f = s.f;
+        const cs = S.pde.cards.filter((c) => c.f.StudentID === f.Title).sort((a, b) => String(b.f.CardDate || "").localeCompare(String(a.f.CardDate || "")));
+        return `<tr><td><b>${esc(f.CalledName || f.FullName)}</b></td><td class="num">${yellowTotal(f.Title) || ""}</td><td class="num">${greenTotal(f.Title) || ""}</td>
+        <td class="small">${cs.slice(0, 3).map((c) => `${c.f.CardType === "Yellow" ? "🟨" : "🟩"} ${esc(c.f.CardDate || "")}${c.f.Reason ? " — " + esc(c.f.Reason) : ""}`).join("<br>") || `<span class="muted">None</span>`}</td>
+        <td class="small">${cardFlags(f.Title)}</td>${canLog ? `<td><button class="btn small" data-card="${esc(f.Title)}">Log a card</button></td>` : ""}</tr>`; }).join("")}
+    </tbody></table></div><div id="cardForm"></div>` : `<p class="muted">No grades to show.</p>`}`;
+  const gs = $("#cardGrade", box); if (gs) gs.onchange = (e) => { S.pdeCardGrade = e.target.value; render(); };
+  $$("[data-card]", box).forEach((b) => (b.onclick = () => {
+    const st = studentById(b.dataset.card).f;
+    $("#cardForm", box).innerHTML = `<div class="card" style="margin-top:14px"><h3>Log a card — ${esc(st.CalledName || st.FullName)} (${esc(st.Grade)})</h3>
+      <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+        <label style="max-width:150px;margin:0"><span>Card</span><select id="cfType"><option>Yellow</option><option>Green</option></select></label>
+        <label style="max-width:250px;margin:0" id="cfLevelWrap"><span>Level (yellow only)</span><select id="cfLevel"><option value="1">Level 2 — 1 yellow card</option><option value="3">Level 3 — 3 yellow cards (HOD / leadership)</option><option value="5">Level 4 — 5 yellow cards (Principal / VP)</option></select></label>
+        <label style="max-width:170px;margin:0"><span>Date</span><input type="date" id="cfDate" value="${new Date().toISOString().slice(0, 10)}"></label>
+      </div>
+      <label style="margin-top:10px"><span>Reason (short)</span><input id="cfReason" maxlength="200" placeholder="e.g. Speaking Korean outside the safe areas · Helped tidy the lunch room"></label>
+      <p style="margin:10px 0 0"><button class="btn primary small" id="cfSave">Save card</button> <span class="small muted" id="cfState"></span></p></div>`;
+    const type = $("#cfType"), lvlWrap = $("#cfLevelWrap");
+    type.onchange = () => { lvlWrap.style.display = type.value === "Yellow" ? "" : "none"; };
+    $("#cfSave").onclick = async () => {
+      const btn = $("#cfSave"), state = $("#cfState"); btn.disabled = true; state.textContent = "Saving…";
+      const isY = type.value === "Yellow";
+      const reason = $("#cfReason").value.trim();
+      if (!reason) { state.textContent = "Write a short reason first."; btn.disabled = false; return; }
+      const fields = { StudentID: st.Title, Email: lc(st.Email || ""), FullName: st.FullName, CalledName: st.CalledName || "", Grade: st.Grade,
+        CardType: type.value, Level: isY ? Number($("#cfLevel").value) : 1, Reason: reason, CardDate: $("#cfDate").value || new Date().toISOString().slice(0, 10),
+        IssuedBy: S.meName, Semester: P().semester, AcademicYear: P().academicYear };
+      try {
+        const created = await graph("POST", pdeItems("cards"), { fields });
+        await shareCardWithStudent(created.id, st.Email);
+        const full = await graph("GET", `${pdeItems("cards")}/${created.id}?$expand=fields`);
+        S.pde.cards.push(norm(full));
+        render();
+      } catch (e) { state.textContent = "Not saved: " + e.message; btn.disabled = false; }
+    };
+    $("#cardForm").scrollIntoView({ behavior: "smooth" });
+  }));
+}
+
 // ── Setup → 7 · PDE site ─────────────────────────────────────
 function pdeListSpecs() {
   const l = PD().lists;
@@ -204,6 +305,7 @@ function pdeListSpecs() {
     { name: l.goals, kind: "goals", cols: [T("StudentID"), T("Email"), T("FullName"), T("CalledName"), T("Grade"), T("Subject"), N("TargetScore", 0, 100, "one"),
       T("Goal", true), T("ActionPlan", true), T("Semester"), T("AcademicYear"), T("TeacherFeedback", true), T("FeedbackBy"), { name: "FeedbackAt", dateTime: { format: "dateTime" } }, T("EnteredBy")] },
     { name: l.students, kind: "roster", cols: [T("Email"), T("FullName"), T("CalledName"), T("Grade"), T("PermsFor")] },
+    { name: l.cards, kind: "cards", cols: [T("StudentID"), T("Email"), T("FullName"), T("CalledName"), T("Grade"), CH("CardType", ["Yellow", "Green"]), N("Level", 0, 10, "one"), T("Reason", true), D("CardDate"), T("IssuedBy"), T("Semester"), T("AcademicYear")] },
     { name: l.settings, kind: "read", cols: [T("Json", true)] },
   ];
 }
@@ -310,6 +412,7 @@ async function pdeSyncAndPermissions(out) {
   };
   await setList(lists.goals, [[stuG.Id, role(3)], [staffG.Id, role(4)]], true); out(`✓ ${lists.goals}: bobaes Contribute (own goals only), staff Design`);
   await setList(lists.settings, [[stuG.Id, role(2)], [staffG.Id, role(2)]], false); out(`✓ ${lists.settings}: everyone Read`);
+  if (S.pde.lists[lists.cards]) { await setList(lists.cards, [[staffG.Id, role(4)]], false); out(`✓ ${lists.cards}: staff Design; each card shared with its bobae`); }
   const rbase = await setList(lists.students, [[staffG.Id, role(2)]], false); out(`✓ ${lists.students}: staff Read; each row shared with its own bobae…`);
   // 4. Each roster row: visible to that bobae only (plus owners and staff).
   const todo = S.pde.students.filter((x) => lc(x.f.PermsFor) !== lc(x.f.Email) && x.f.Email);

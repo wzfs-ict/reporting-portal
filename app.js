@@ -2245,7 +2245,7 @@ async function applyPermissions(specs, staffEmails, out) {
 // ── PDE: Academic Purpose-Driven Education (work in progress) ─
 // PDE is finalised. The tab shows the agreed flow as a map, then the live sections.
 function viewPde(main) {
-  const secs = [["map", "How PDE works"], ["goals", "Bobae goals (live)"]];
+  const secs = [["map", "How PDE works"], ["goals", "Bobae goals (live)"], ["cards", "Behaviour cards"]];
   const sec = secs.some(([k]) => k === S.pdeSec) ? S.pdeSec : "map";
   main.innerHTML = `
     <div class="row" style="gap:6px;margin-bottom:14px">${secs.map(([k, n]) => `<button class="btn small ${k === sec ? "primary" : ""}" data-pde="${k}">${n}</button>`).join("")}</div>
@@ -2255,9 +2255,10 @@ function viewPde(main) {
         <p class="small">Every semester, each bobae sets a <b>target score</b>, a <b>goal</b> and an <b>action plan</b> for each core subject. The subject teacher agrees the goal, adds how they will help, and gives feedback through the semester. Each month the score is compared with the target, and the advisor follows up with anyone off track. At the end of the semester the advisors and co-advisors choose the PDE awards — <b>Goal Master</b>, <b>Excellence</b> and <b>Resilience</b> — which appear on the report card like every other award.</p>
         <p class="small">Core values are rated 1–4 each semester: subject teachers rate the first two values, the advisor rates all five. One semester at a time — targets, progress and behaviour-card counts reset each semester.</p>
       </div>`
-    : `<div id="pdeGoals"></div>`}`;
+    : sec === "goals" ? `<div id="pdeGoals"></div>` : `<div id="pdeCards"></div>`}`;
   $$("[data-pde]", main).forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.pdeSec = b.dataset.pde; render(); window.scrollTo(0, 0); }));
   if (sec === "goals") viewPdeGoals($("#pdeGoals"));
+  if (sec === "cards") viewPdeCards($("#pdeCards"));
 }
 
 // ── Help ─────────────────────────────────────────────────────
