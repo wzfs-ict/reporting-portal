@@ -1,0 +1,235 @@
+From b956601586bebfac7985e46d8c64e7319aa0756b Mon Sep 17 00:00:00 2001
+From: Glen Joshua <glenj@zhongshischool.org>
+Date: Mon, 7 Dec 2026 11:46:09 +0800
+Subject: [PATCH] =?UTF-8?q?Certificates:=20match=20the=20Kimi=20Design=20P?=
+ =?UTF-8?q?SD=20exactly=20=E2=80=94=20kill=20the=20white-space=20gap?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Measured every element from the design PSDs (Dec 2026) and rebuilt the layout:
+- Header: school name + city in letter-spaced capitals, gold divider rule under the city
+- CERTIFICATE wordmark 33pt with 9pt tracking (was 25pt/4pt), regular weight
+- Content anchored at fixed design heights instead of floating centered in a band
+- Name in capitals at design size; intro/lead lines italic like the design
+- Award title 18pt tracking 1.5pt; term/conferred upright navy, design sizes
+- Signatures moved up to the design baseline (lines 29-80 / 131-182mm),
+  larger signature images, full 'Western Association of Schools and Colleges' caption
+- Landscape prestige: WASC column on the right, plain name rule, no watermark,
+  term/conferred italic, positions matched to the PSD
+- Frame: outer navy inset 6mm, corner diamonds on the gold frame
+---
+ certificates.html | 118 +++++++++++++++++++++++++++-------------------
+ certificates.js   |  18 +++----
+ 2 files changed, 79 insertions(+), 57 deletions(-)
+
+diff --git a/certificates.html b/certificates.html
+index f90c2f9..2415540 100644
+--- a/certificates.html
++++ b/certificates.html
+@@ -41,86 +41,106 @@
+     print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+   .cert.land { width: 297mm; height: 210mm; page: land; }
+ 
+-  /* Frame: navy outer @ inset 7mm; gold inner @ inset 10mm; gold corner diamonds */
+-  .frame-o { position: absolute; inset: 7mm; border: 0.7mm solid var(--navy); pointer-events: none; }
++  /* Frame: navy outer @ inset 6mm; gold inner @ inset 10mm; gold corner diamonds on the gold frame */
++  .frame-o { position: absolute; inset: 6mm; border: 0.7mm solid var(--navy); pointer-events: none; }
+   .frame-i { position: absolute; inset: 10mm; border: 0.3mm solid var(--gold); pointer-events: none; }
+-  .dia { position: absolute; width: 2.6mm; height: 2.6mm; background: var(--gold); transform: rotate(45deg); pointer-events: none; }
+-  .dia.tl { top: 8.7mm; left: 8.7mm; } .dia.tr { top: 8.7mm; right: 8.7mm; }
+-  .dia.bl { bottom: 8.7mm; left: 8.7mm; } .dia.br { bottom: 8.7mm; right: 8.7mm; }
++  .dia { position: absolute; width: 3mm; height: 3mm; background: var(--gold); transform: rotate(45deg); pointer-events: none; }
++  .dia.tl { top: 8.5mm; left: 8.5mm; } .dia.tr { top: 8.5mm; right: 8.5mm; }
++  .dia.bl { bottom: 8.5mm; left: 8.5mm; } .dia.br { bottom: 8.5mm; right: 8.5mm; }
+ 
+-  /* Header: crest, school name, city — all on the one center axis */
+-  .head { position: absolute; top: 13mm; left: 0; right: 0; text-align: center; }
+-  .head img { width: 20mm; height: 20mm; object-fit: contain; mix-blend-mode: multiply; }
+-  .head .school { font-weight: 700; font-size: 19pt; color: var(--navy); margin-top: 1.5mm; }
+-  .head .city { font-size: 10.5pt; color: var(--darkGold); font-style: italic; margin-top: 0.5mm; }
++  /* Header: crest, school name, city, gold divider — all on the one center axis
++     (positions measured from the Kimi Design PSD, Dec 2026) */
++  .head { position: absolute; top: 15mm; left: 0; right: 0; text-align: center; }
++  .head img { width: 23mm; height: 23mm; object-fit: contain; mix-blend-mode: multiply; }
++  .head .school { font-weight: 700; font-size: 17pt; letter-spacing: 3pt; text-transform: uppercase; color: var(--navy); margin-top: 6mm; }
++  .head .city { font-size: 8.5pt; letter-spacing: 2.5pt; text-transform: uppercase; color: var(--darkGold); margin-top: 2.5mm; }
++  .head .hrule { margin-top: 8mm; }
+ 
+-  /* Content stack, centered between header and signatures */
+-  .main { position: absolute; top: 60mm; bottom: 58mm; left: 14mm; right: 14mm;
+-    display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2.6mm; }
++  /* Content stack, dropped on the page at the same heights as the design —
++     fixed top anchor + fixed gaps, so every tier fills the page the same way */
++  .main { position: absolute; top: 88mm; left: 14mm; right: 14mm;
++    display: flex; flex-direction: column; align-items: center; }
++  .t2 .main, .t3 .main { top: 112mm; }  /* no medallion: start where the wordmark sits in the design */
+   .wm { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 88mm; opacity: 0.07; pointer-events: none; }
+ 
+-  .certword { font-weight: 700; color: var(--navy); font-size: 25pt; letter-spacing: 4pt; line-height: 1; padding-left: 4pt; }
+-  .t1 .certword { font-size: 29pt; }
++  .certword { font-weight: 400; color: var(--navy); font-size: 33pt; letter-spacing: 9pt; line-height: 1; padding-left: 9pt; margin-bottom: 6mm; }
+   .t3 .certword { color: var(--greenDark); }
+-  .ofline { font-weight: 600; font-size: 12.5pt; letter-spacing: 4.5pt; text-transform: uppercase; color: var(--gold); padding-left: 4.5pt; }
++  .ofline { font-weight: 400; font-size: 11pt; letter-spacing: 5.25pt; line-height: 1; text-transform: uppercase; color: var(--gold); padding-left: 5.25pt; margin-bottom: 5.5mm; }
+   .t2 .ofline { color: var(--navy); }
+   .t3 .ofline { color: var(--greenDark); }
+ 
+   .rule { width: 62mm; height: 4mm; }
+-  .nrule { width: 72mm; height: 3.5mm; }
++  .nrule { width: 72mm; height: 3.5mm; margin-bottom: 4mm; }
++  .hrule { width: 62mm; height: 4mm; }
+ 
+   /* Tier 1 medallion */
+-  .medal { width: 16.5mm; height: 16.5mm; border-radius: 50%; background: var(--medalBg);
+-    border: 0.6mm solid var(--gold); display: flex; align-items: center; justify-content: center; }
+-  .medal svg { width: 8mm; height: 8mm; fill: var(--gold); }
++  .medal { width: 17mm; height: 17mm; border-radius: 50%; background: var(--medalBg);
++    border: 0.6mm solid var(--gold); display: flex; align-items: center; justify-content: center; margin-bottom: 12mm; }
++  .medal svg { width: 7mm; height: 7mm; fill: var(--gold); }
+   .medal.navy { border-color: var(--navy); }
+   .medal.navy svg { fill: var(--navy); }
+   .medal.book svg { fill: var(--navy); }
+ 
+-  .intro, .lead, .after { font-size: 12.5pt; line-height: 1.4; color: var(--navy); }
+-  .name { font-weight: 700; color: var(--navy); line-height: 1.12; }
+-  .name .called { font-style: italic; font-weight: 400; }
+-  .title { font-weight: 700; text-transform: uppercase; line-height: 1.15; max-width: 160mm; letter-spacing: 0.8pt; }
++  .intro { font-size: 11.5pt; font-style: italic; line-height: 1.3; color: var(--navy); margin-bottom: 7mm; }
++  .name { font-weight: 700; text-transform: uppercase; letter-spacing: 2pt; color: var(--navy); line-height: 1.08; margin-bottom: 8mm; }
++  .name .called { font-style: normal; font-weight: 400; text-transform: none; letter-spacing: 0.5pt; }
++  .lead, .after { font-size: 11.5pt; font-style: italic; line-height: 1.3; color: var(--navy); }
++  .lead { margin-bottom: 4mm; }
++  .after { margin-bottom: 3mm; max-width: 170mm; }
++  .title { font-weight: 700; text-transform: uppercase; line-height: 1.15; max-width: 160mm; letter-spacing: 1.5pt; margin-bottom: 3mm; }
+   .t1 .title { color: var(--darkGold); }
+   .t1 .title.navy { color: var(--navy); }
+   .t2 .title { color: var(--navy); }
+   .t3 .title { color: var(--greenDark); }
+ 
+   /* Placement / level: metallic pill where there is one, otherwise a small-caps line */
+-  .pill { display: inline-block; padding: 1.2mm 9mm; border-radius: 999px; font-weight: 700; font-size: 12.5pt;
+-    text-transform: uppercase; letter-spacing: 1.6pt; color: var(--navy); border: 0.2mm solid rgba(23,35,59,.35); }
++  .pill { display: inline-block; padding: 1mm 9mm; border-radius: 999px; font-weight: 700; font-size: 12.5pt;
++    text-transform: uppercase; letter-spacing: 1.6pt; color: var(--navy); border: 0.2mm solid rgba(23,35,59,.35); margin-bottom: 3mm; }
+   .pill.gold { background: linear-gradient(135deg, #F0D67C, #C9A227 55%, #A58416); }
+   .pill.silver { background: linear-gradient(135deg, #F4F4F6, #C9CAD0 55%, #A6A8B0); }
+   .pill.bronze { background: linear-gradient(135deg, #E8B083, #B0703C 55%, #8A5326); }
+   .pill.platinum { background: linear-gradient(135deg, #FFFFFF, #D9DADE 55%, #B9BBC4); }
+-  .level { font-weight: 600; font-size: 12.5pt; letter-spacing: 2.5pt; text-transform: uppercase; color: var(--darkGold); }
++  .level { font-weight: 600; font-size: 12.5pt; letter-spacing: 2.5pt; text-transform: uppercase; color: var(--darkGold); margin-bottom: 3mm; }
+   .t3 .level { color: var(--greenDark); }
+ 
+-  .term, .conferred { font-size: 11.5pt; color: var(--navy); }
+-  .conferred { font-style: italic; color: var(--darkGold); }
+-  .gap { height: 1.5mm; }
++  .term { font-size: 10.5pt; line-height: 1.25; color: var(--navy); margin-top: 4mm; }
++  .conferred { font-size: 10.5pt; line-height: 1.25; color: var(--navy); margin-top: 4mm; }
++  .gap { display: none; }
+ 
+-  /* Signatures: left/right share one baseline; WASC seal exactly centered between them */
+-  .signs { position: absolute; left: 16mm; right: 16mm; top: 238mm; display: flex; justify-content: space-between; align-items: flex-end; }
+-  .sign { width: 62mm; text-align: center; }
+-  .sign .sig { height: 14mm; display: flex; align-items: flex-end; justify-content: center; }
+-  .sign .sig img { max-height: 14mm; max-width: 48mm; mix-blend-mode: multiply; }
+-  .sign .sigline { border-top: 0.35mm solid var(--navy); margin: 1mm 5mm 1.6mm; }
+-  .sign .who { font-weight: 700; font-size: 11.5pt; text-transform: uppercase; color: var(--navy); }
+-  .sign .role { font-size: 10pt; color: var(--darkGold); font-style: italic; }
+-  .wasc { width: 42mm; text-align: center; padding-bottom: 1mm; }
+-  .wasc .cap { font-size: 8pt; font-style: italic; color: var(--darkGold); }
+-  .wasc img { width: 18mm; height: 18mm; object-fit: contain; mix-blend-mode: multiply; margin: 0.6mm 0; }
++  /* Signatures: left/right share one baseline; WASC seal exactly centered between them
++     (design: sign lines 29–80mm and 131–182mm, WASC on the centre axis) */
++  .signs { position: absolute; left: 16mm; right: 16mm; top: 237mm; padding: 0 13mm;
++    display: flex; justify-content: space-between; align-items: flex-end; }
++  .sign { width: 51mm; text-align: center; }
++  .sign .sig { height: 17mm; display: flex; align-items: flex-end; justify-content: center; }
++  .sign .sig img { max-height: 17mm; max-width: 48mm; mix-blend-mode: multiply; }
++  .sign .sigline { border-top: 0.35mm solid var(--navy); margin: 1.2mm 0 2mm; }
++  .sign .who { font-weight: 700; font-size: 9pt; letter-spacing: 1.5pt; text-transform: uppercase; color: var(--navy); margin-bottom: 0.8mm; }
++  .sign .role { font-size: 8pt; letter-spacing: 1.5pt; text-transform: uppercase; color: var(--darkGold); }
++  .wasc { width: 46mm; text-align: center; }
++  .wasc .cap { font-size: 7pt; color: var(--darkGold); }
++  .wasc .cap.top { font-style: italic; }
++  .wasc img { width: 19mm; height: 19mm; object-fit: contain; mix-blend-mode: multiply; margin: 1mm 0; }
+ 
+   /* Tier 4 landscape graduation awards */
+-  .land .head { top: 12mm; }
+-  .land .main { top: 48mm; bottom: 48mm; left: 30mm; right: 30mm; gap: 2.4mm; }
+-  .land .wm { width: 70mm; }
+-  .land .kicker { font-weight: 600; font-size: 12pt; letter-spacing: 3.5pt; text-transform: uppercase; color: var(--navy); }
+-  .land .script { font-family: "Arizonia", "Monotype Corsiva", "Segoe Script", cursive; font-size: 45pt; color: var(--navy); line-height: 1.15; }
+-  .land .ptitle { font-weight: 700; text-transform: uppercase; color: var(--navy); letter-spacing: 1.5pt; line-height: 1.15; max-width: 220mm; }
+-  .land .signs { top: 160mm; left: 28mm; right: 28mm; }
+-  .land .term, .land .conferred { font-size: 11pt; }
++  .land .head { top: 11mm; }
++  .land .head img { width: 19mm; height: 19mm; }
++  .land .head .school { font-size: 15.5pt; margin-top: 6mm; }
++  .land .head .city { margin-top: 2.5mm; }
++  .land .head .hrule { display: none; }
++  .land .main { top: 61mm; left: 30mm; right: 30mm; }
++  .land .intro { font-size: 12pt; margin-bottom: 8mm; }
++  .land .script { font-family: "Arizonia", "Monotype Corsiva", "Segoe Script", cursive; font-size: 45pt; color: var(--navy); line-height: 1.05; margin-bottom: 5mm; }
++  .land .nrule { width: 100mm; height: 1.2mm; margin-bottom: 7mm; }
++  .land .lead { font-size: 11.5pt; margin-bottom: 7mm; }
++  .land .kicker { font-weight: 600; font-size: 11pt; letter-spacing: 3.5pt; text-transform: uppercase; color: var(--navy); margin-bottom: 2mm; }
++  .land .ptitle { font-weight: 700; text-transform: uppercase; color: var(--navy); letter-spacing: 1.5pt; line-height: 1.15; max-width: 220mm; margin-bottom: 0; }
++  .land .term { font-size: 11pt; font-style: italic; margin-top: 6mm; }
++  .land .conferred { font-size: 11pt; font-style: italic; margin-top: 4mm; }
++  .land .signs { top: 157mm; left: 40mm; right: 40mm; padding: 0; justify-content: flex-start; gap: 33mm; }
++  .land .sign { width: 51mm; }
++  .land .wasc { width: 46mm; }
++  .land .wasc img { width: 16mm; height: 16mm; }
+ 
+   [contenteditable]:hover { outline: 1px dashed #8aa3c8; }
+   [contenteditable]:focus { outline: 1px solid var(--navy); background: #fffbe6; }
+diff --git a/certificates.js b/certificates.js
+index c96145e..566a4cd 100644
+--- a/certificates.js
++++ b/certificates.js
+@@ -34,9 +34,9 @@
+     else if ((m = t.match(/^(.*?)\s+[–-]\s+(.+)$/))) { t = m[1]; level = m[2]; }
+     return { title: t, level };
+   };
+-  const nameHtml = (n) => { const m = String(n || "").match(/^(.*?)\s*(\(.+\))\s*$/); return m ? `${esc(m[1])} <span class="called">${esc(m[2])}</span>` : esc(n); };
+-  const nameSize = (n, big) => { const l = String(n || "").length; return big ? (l > 34 ? 21 : l > 26 ? 25 : 29) : (l > 34 ? 17 : 22); };
+-  const titleSize = (s) => { const l = String(s || "").length; return l > 40 ? 15 : l > 26 ? 18 : 21; };
++  const nameHtml = (n) => { const m = String(n || "").match(/^(.*?)\s*(\(.+\))\s*$/); return m ? `${esc(m[1])}<span class="called">${esc(m[2])}</span>` : esc(n); };
++  const nameSize = (n, big) => { const l = String(n || "").length; return big ? (l > 34 ? 18 : l > 26 ? 22 : 26) : (l > 34 ? 17 : 22); };
++  const titleSize = (s) => { const l = String(s || "").length; return l > 40 ? 13 : l > 26 ? 15.5 : 18; };
+ 
+   // Placement → metallic pill (preset: 1st/Champion=gold, 2nd=silver, 3rd=bronze, platinum=#D9DADE).
+   const pillFor = (lvl) => {
+@@ -58,11 +58,13 @@
+   };
+ 
+   const frame = `<div class="frame-o"></div><div class="frame-i"></div><div class="dia tl"></div><div class="dia tr"></div><div class="dia bl"></div><div class="dia br"></div>`;
+-  const head = `<div class="head"><img src="cert/wzfs-logo.png" alt=""><div class="school">Weihai Zhongshi Foreign School</div><div class="city">Weihai City, Shandong, China</div></div>`;
+-  const rule = (cls, color) => `<svg class="${cls}" viewBox="0 0 128 6" aria-hidden="true"><line x1="0" y1="3" x2="54" y2="3" stroke="${color}" stroke-width=".8"/><line x1="74" y1="3" x2="128" y2="3" stroke="${color}" stroke-width=".8"/><polygon points="64,0 67,3 64,6 61,3" fill="${color}"/><circle cx="57.5" cy="3" r=".9" fill="${color}"/><circle cx="70.5" cy="3" r=".9" fill="${color}"/></svg>`;
++  const rule = (cls, color, plain) => plain
++    ? `<svg class="${cls}" viewBox="0 0 128 6" aria-hidden="true"><line x1="0" y1="3" x2="128" y2="3" stroke="${color}" stroke-width=".8"/></svg>`
++    : `<svg class="${cls}" viewBox="0 0 128 6" aria-hidden="true"><line x1="0" y1="3" x2="54" y2="3" stroke="${color}" stroke-width=".8"/><line x1="74" y1="3" x2="128" y2="3" stroke="${color}" stroke-width=".8"/><polygon points="64,0 67,3 64,6 61,3" fill="${color}"/><circle cx="57.5" cy="3" r=".9" fill="${color}"/><circle cx="70.5" cy="3" r=".9" fill="${color}"/></svg>`;
++  const head = `<div class="head"><img src="cert/wzfs-logo.png" alt=""><div class="school">Weihai Zhongshi Foreign School</div><div class="city">Weihai City, Shandong Province, China</div>${rule("hrule", "var(--gold)")}</div>`;
+   const signs = (data.signatories || []).map((s) => `<div class="sign"><div class="sig">${s.sig ? `<img src="${esc(s.sig)}" alt="">` : ""}</div>
+     <div class="sigline"></div><div class="who">${esc(s.name)}</div><div class="role">${esc(s.title)}</div></div>`);
+-  const signsRow = `<div class="signs">${signs[0] || ""}<div class="wasc"><div class="cap">Accredited by</div><img src="cert/wasc-logo.png" alt="WASC"><div class="cap">WASC</div></div>${signs[1] || ""}</div>`;
++  const signsRow = `<div class="signs">${signs[0] || ""}<div class="wasc"><div class="cap top">Accredited by</div><img src="cert/wasc-logo.png" alt="WASC"><div class="cap">Western Association of Schools and Colleges</div></div>${signs[1] || ""}</div>`;
+   // An editable text block; the librarian's correction (if any) replaces the generated text.
+   const ed = (id, field, cls, html, style = "") => { const k = `${id}|${field}`; return `<div class="${cls}${edits[k] != null ? " edited" : ""}" contenteditable data-k="${esc(k)}" style="${style}">${edits[k] != null ? edits[k] : html}</div>`; };
+   const levelHtml = (it, level) => {
+@@ -85,10 +87,10 @@
+       const kicker = t4.kicker || (m ? "The Award of" : ""), big = t4.title || (m ? m[1] : title);
+       const lead = (level ? (t4.lead || "through sustained demonstration of exemplary “{level}” is the worthy recipient of") : "is the worthy recipient of").replace("{level}", esc(level));
+       return `<section class="cert land t4">${frame}${head}
+-      <div class="main"><img class="wm" src="cert/crest-mark.png" alt="">
++      <div class="main">
+         ${ed(it.id, "intro", "intro", esc(t4.intro))}
+         ${ed(it.id, "name", "script", esc(it.name))}
+-        ${rule("nrule", "var(--gold)")}
++        ${rule("nrule", "var(--gold)", true)}
+         ${ed(it.id, "lead", "lead", lead, "max-width:180mm")}
+         ${kicker ? ed(it.id, "kicker", "kicker", esc(kicker)) : ""}
+         ${ed(it.id, "award", "ptitle", esc(big), `font-size:${big.length > 34 ? 17 : big.length > 24 ? 20 : 22.5}pt`)}
+-- 
+2.39.5
+
