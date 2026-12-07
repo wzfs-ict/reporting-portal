@@ -264,7 +264,7 @@ function tabsFor() {
   const teaches = isAdmin() || (P().staff || []).map(lc).includes(S.me) || advisorGrades().length > 0;
   if (isLibrarian() && !teaches && !isReportTeam()) return [["certs", "Certificates"], ["help", "Help"]];
   // Leadership who don't teach (Chairman, Vice President): a read-only school dashboard, no advisor tools.
-  if (isLeader() && !teaches && !isPrincipal() && !isReportTeam() && !headGrades().length) return [["review", "Dashboard"], ["pde", "PDE (in progress)"], ["help", "Help"]];
+  if (isLeader() && !teaches && !isPrincipal() && !isReportTeam() && !headGrades().length) return [["review", "Dashboard"], ["pde", "PDE"], ["help", "Help"]];
   if (isReportTeam() && !teaches) return [["export", "Report cards"], ["transcript", "Transcripts"], ["certs", "Certificates"], ...(viewGrades().length ? [["advisor", "Advisor view"]] : []), ["help", "Help"]];
   const t = [["classes", "My classes"], ["awards", "Awards"]];
   if (reviewGrades().length) t.unshift(["review", canApprove() ? "Principal review" : `Review (${reviewGrades()[0]}–${reviewGrades().slice(-1)[0]})`]);
@@ -273,7 +273,7 @@ function tabsFor() {
   if (deptCfg()) t.push(["dept", `${deptCfg().name} department`]);
   if (isReportTeam()) t.push(["export", "Report cards"], ["transcript", "Transcripts"]);
   if (isAdmin()) t.push(["setup", "Setup"]);
-  t.push(["pde", "PDE (in progress)"], ["help", "Help"]);
+  t.push(["pde", "PDE"], ["help", "Help"]);
   return t;
 }
 function renderShell() {
@@ -2243,208 +2243,19 @@ async function applyPermissions(specs, staffEmails, out) {
 }
 
 // ── PDE: Academic Purpose-Driven Education (work in progress) ─
-// A design preview for the teacher committee. Nothing here reads or writes SharePoint;
-// every number on these pages is an invented example. Build the real lists only once the
-// committee has agreed the workflow (see "Questions for the committee").
-const PDE_VALUES = [
-  { v: "Responsibility", ind: "Attendance", by: "Subject teachers + advisor",
-    r: ["Misses significant days without notice; submits many catch-up forms.", "Misses some days; communicates occasionally; submits several catch-up forms.", "Consistent attendance; communicates absences; submits few catch-up forms.", "Perfect attendance; proactive in notifying; submits no catch-up forms."] },
-  { v: "Respect", ind: "Attitude and conduct", by: "Subject teachers + advisor",
-    r: ["Disruptive behaviour; often disrespectful.", "Sometimes respectful; improving conduct.", "Respectful; participates constructively.", "Highly respectful; leads others in positive conduct."] },
-  { v: "Self-expression", ind: "Arts and performance activities", by: "Advisor",
-    r: ["Limited creativity; follows instructions only.", "Shows some creativity; needs guidance.", "Demonstrates originality and personal style.", "Highly creative; pushes boundaries of self-expression."] },
-  { v: "Holistic Education", ind: "Participation in special events", by: "Advisor",
-    r: ["Seldom joins in; lacks awareness of activities.", "Participates occasionally; shows emerging interest.", "Regular participation; values learning opportunities.", "Proactively engages; inspires others to join."] },
-  { v: "Wisdom", ind: "Physical activities", by: "Advisor",
-    r: ["Disengaged; lacks commitment to physical health.", "Participates but shows little initiative.", "Committed to personal fitness; encourages others.", "Advocates for health; leads initiatives in physical wellness."] },
-];
-const PDE_SECTIONS = [["goals", "Bobae goals (live)"], ["overview", "Overview"], ["cycle", "How the year works"], ["roles", "Who does what"], ["screens", "Screens (preview)"], ["values", "Core values rubric"], ["teacher", "Teacher goals"], ["questions", "Questions for the committee"]];
-const PDE_QUESTIONS = [
-  { q: "What is PDE mainly for?",
-    why: "Every other answer follows from this one.",
-    options: ["<b>Academic achievement:</b> goals are mostly target scores in subjects.",
-      "<b>Personal character:</b> goals are mostly about values and personal development.",
-      "<b>Deliberately both:</b> academic goals and character goals, side by side."] },
-  { q: "What should students set goals for?",
-    options: ["Only the four core subjects (Chinese, English, Maths and Science)?",
-      "Or other subjects too, such as ICT, Art and PE?"] },
-  { q: "Should students set goals for core values?",
-    options: ["Should students have separate goals for values and personal development, such as responsibility, kindness, perseverance and service?",
-      "If so, which values should the school use? (The current PDE template rates the five school values: Wisdom, Holistic Education, Self-expression, Responsibility and Respect.)"] },
-  { q: "When should students write their goals?",
-    options: ["At the beginning of each semester?", "At the beginning of each month?", "After receiving mid-term results?", "At another point in the school calendar?"] },
-  { q: "What should a goal and action plan contain?",
-    options: ["A target score, a personal goal and specific actions? Some of these, or something else?",
-      "Should expectations differ between Primary, Middle and High School?"] },
-  { q: "How often should progress be reviewed, and by whom?",
-    options: ["Monthly, at mid-term, or at both points?", "Who reviews and comments on progress: the subject teacher, the advisor, or both?"] },
-  { q: "How should achievement be measured?",
-    options: ["Through scores, teacher feedback, demonstrated behaviour, completed actions, or a combination of these?"] },
-  { q: "What happens when a student reaches a goal, or doesn't?",
-    options: ["When a goal is reached: set a new target, extend the existing goal, or maintain the achievement?",
-      "When a goal is not reached: carry it forward with a new plan, or start fresh next semester?"] },
-  { q: "How should parents and school leadership be involved?",
-    options: ["Should parents see goals and progress online, or during PTC meetings?",
-      "What overview should advisors, division heads and the Director receive?"],
-    body: `<details class="small"><summary>Ways to let parents see only their own child (for reference)</summary><ul>
-      <li><b>Printed or PDF page</b> each month or semester, given by the advisor or at the PTC meeting. No online access needed.</li>
-      <li><b>Through the bobae's own login</b> at home, with the parent looking alongside their child.</li>
-      <li><b>A parent list</b> (Student ID → parent email) kept by the Admin Office, so a parent's sign-in shows only their own children.</li></ul></details>` },
-];
-// A starting point the committee can accept, change or reject. Not school policy.
-const PDE_FIRST_STEP = [
-  "<b>G1–G5:</b> advisors help students set age-appropriate goals.",
-  "<b>G6–G12:</b> students write their own goals and action plans, starting with the four core subjects.",
-  "<b>Other subjects and core values:</b> left open for the committee to decide.",
-  "<b>Timing:</b> one school-wide cycle, e.g. set goals at the start of each semester, review them at mid-term and at the end of the semester.",
-];
-function pdeBand(rate) { return rate >= 100 ? ["Excellent", "ok"] : rate >= 90 ? ["Satisfactory", "warn"] : ["Needs improvement", "bad"]; }
-function pdeGoalCard(subject, target, months, plan) {
-  const done = months.filter((m) => m[1] !== null);
-  const latest = done.length ? done[done.length - 1][1] : null;
-  const rate = latest === null ? null : Math.round((latest / target) * 100);
-  const [band, cls] = rate === null ? ["Not started", ""] : pdeBand(rate);
-  return `<div class="card" style="margin:0">
-    <div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">${esc(subject)}</h3><span class="badge ${cls}">${band}</span></div>
-    <p class="small muted" style="margin:4px 0 8px">Target <b>${target}%</b> · latest ${latest === null ? "–" : `<b>${latest}%</b>`} · achievement rate ${rate === null ? "–" : `<b>${rate}%</b>`}</p>
-    <div style="display:flex;gap:6px;align-items:flex-end;height:70px;border-bottom:1px solid var(--border);position:relative">
-      <div title="Target" style="position:absolute;left:0;right:0;bottom:${target * 0.7}px;border-top:2px dashed var(--accent)"></div>
-      ${months.map(([m, s]) => `<div style="flex:1;text-align:center"><div style="height:${(s || 0) * 0.7}px;background:${s === null ? "transparent" : "var(--accent)"};opacity:${s === null ? 1 : .75};border-radius:3px 3px 0 0"></div></div>`).join("")}
-    </div>
-    <div style="display:flex;gap:6px" class="small muted">${months.map(([m]) => `<div style="flex:1;text-align:center">${m}</div>`).join("")}</div>
-    <p class="small" style="margin:8px 0 0"><b>My action plan:</b> ${esc(plan)}</p>
-  </div>`;
-}
+// PDE is finalised. The tab shows the agreed flow as a map, then the live sections.
 function viewPde(main) {
-  const sec = PDE_SECTIONS.some(([k]) => k === S.pdeSec) ? S.pdeSec : (S.pde && S.pde.loaded ? "goals" : "overview");
-  const ex = `<span class="badge">Example data</span>`;
-  const body = {
-    overview: `
-      <div class="card pde-hero">
-        <div class="big">🌱</div>
-        <h1>Academic Purpose-Driven Education</h1>
-        <p><span class="badge warn">Work in progress</span> <span class="badge">Being designed with the teacher committee</span></p>
-        <p class="lede" style="max-width:680px;margin:10px auto">Every bobae sets a goal for each subject on the first day of school and works on an action plan with their teacher.
-          Teachers record progress through the year, so the bobae, their parents and the Director can all see whether they're on track.</p>
-      </div>
-      <div class="stats">
-        <div class="stat"><div class="k">Day 1</div><div class="v" style="font-size:16px">Goal + action plan</div></div>
-        <div class="stat"><div class="k">Every month</div><div class="v" style="font-size:16px">Score + feedback</div></div>
-        <div class="stat"><div class="k">Each semester</div><div class="v" style="font-size:16px">Core values 1–4</div></div>
-        <div class="stat"><div class="k">End of year</div><div class="v" style="font-size:16px">Goal achievement ratio</div></div>
-      </div>
-      <div class="card"><h3>What this section is for</h3>
-        <p class="small">These pages show how PDE <i>could</i> work in this app, so the committee can react to something concrete. Nothing here saves data.
-          Once the committee agrees the workflow, PDE will use the same sign-in, roster and marks as the rest of the app, so <b>no score is ever typed twice</b>.</p>
-        <p class="small">Start with <a href="#" data-pde="cycle">How the year works</a>, then go through <a href="#" data-pde="questions">Questions for the committee</a>.</p>
-      </div>`,
-    cycle: `
-      <h2>How the year works ${ex}</h2>
-      <div class="table-wrap"><table>
-        <thead><tr><th>When</th><th>Bobae</th><th>Subject teacher</th><th>Advisor</th><th>Parents · Director</th></tr></thead>
-        <tbody>
-          <tr><td><b>Day 1</b></td><td>Sets a <b>target score</b> and <b>action plan</b> for each core subject</td><td>Agrees the goal; adds their part of the action plan</td><td>Enters goals for G1–G5</td><td>—</td></tr>
-          <tr><td><b>Every month</b><br><span class="small muted">Sep–Dec, Feb–Jun</span></td><td>Checks whether they're on track; writes a short reflection</td><td><b>Core subjects</b> (Chinese, English, Maths, Science) record the month's score and a line of feedback</td><td>Follows up with bobaes who are off track</td><td>Parents see progress and can reply</td></tr>
-          <tr><td><b>Each semester</b></td><td>—</td><td>Rate <b>Responsibility</b> and <b>Respect</b> (1–4)</td><td>Rate <b>all five core values</b> (1–4)</td><td>Director sees the overview</td></tr>
-          <tr><td><b>End of semester / year</b></td><td>Final reflection</td><td>Final score (from the report card marks)</td><td>Confirms the goal achievement ratio</td><td>Goals met out of goals set, by class and school</td></tr>
-        </tbody></table></div>
-      <div class="card"><h3>Teachers of ICT, Art, PE and similar subjects</h3>
-        <p class="small">They teach every class, so instead of a goal per bobae they write <b>one teacher goal and action plan per division</b> (Primary, Middle School, IGCSE). See <a href="#" data-pde="teacher">Teacher goals</a>.</p></div>
-      <div class="card"><h3>Achievement rate (proposal)</h3>
-        <p class="small"><b>Achievement rate = latest score ÷ target score.</b> For example, a target of 85% and a score of 80% gives 94%.</p>
-        <p class="small">Bands: <span class="badge ok">Excellent</span> 100% or more · <span class="badge warn">Satisfactory</span> 90–99% · <span class="badge bad">Needs improvement</span> below 90%. The committee sets the real thresholds.</p></div>`,
-    roles: `
-      <h2>Who does what</h2>
-      <div class="table-wrap"><table>
-        <thead><tr><th>Who</th><th>Enters</th><th>Sees</th></tr></thead>
-        <tbody>
-          <tr><td><b>Bobae (G6–G12)</b></td><td>Own goals, action plans and monthly reflections</td><td>Own goals and progress only</td></tr>
-          <tr><td><b>Bobae (G1–G5)</b></td><td>Nothing: the advisor enters for them</td><td>—</td></tr>
-          <tr><td><b>Core subject teacher</b><br><span class="small muted">Chinese, English (all types), Maths, Science</span></td><td>Monthly score and feedback for their own classes; Responsibility and Respect ratings</td><td>Their own bobaes, their own subject</td></tr>
-          <tr><td><b>ICT, Art, PE … teacher</b></td><td>Teacher goal and action plan per division; Responsibility and Respect ratings</td><td>Their own classes</td></tr>
-          <tr><td><b>Class advisor / co-advisor</b></td><td>All five core values; goals for G1–G5; follow-up notes</td><td>Everything for their class</td></tr>
-          <tr><td><b>Parent</b></td><td>Feedback</td><td>Their own child's progress</td></tr>
-          <tr><td><b>Director / leadership</b></td><td>Nothing</td><td>Whole-school overview: goals met, core values, bobaes off track</td></tr>
-        </tbody></table></div>
-      <p class="small muted">Privacy works like the marks lists: each person can only open what SharePoint lets them, and bobaes never get access to a list that holds other bobaes' marks.</p>`,
-    screens: `
-      <h2>What a bobae would see ${ex}</h2>
-      <p class="small muted">Example: a Grade 8 bobae in October. Bars are monthly scores; the dashed line is their target.</p>
-      <div class="class-grid" style="grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">
-        ${pdeGoalCard("Maths", 85, [["Sep", 78], ["Oct", 84], ["Nov", null], ["Dec", null]], "Do 10 practice questions every Tuesday and Thursday; ask for help after class when I'm stuck.")}
-        ${pdeGoalCard("English", 80, [["Sep", 72], ["Oct", 70], ["Nov", null], ["Dec", null]], "Read 20 minutes a day and write one paragraph each week for feedback.")}
-        ${pdeGoalCard("Science", 75, [["Sep", 79], ["Oct", 82], ["Nov", null], ["Dec", null]], "Make flashcards for each topic and review them before every quiz.")}
-        ${pdeGoalCard("Chinese", 90, [["Sep", 88], ["Oct", 91], ["Nov", null], ["Dec", null]], "Learn 15 new characters a week with my study group.")}
-      </div>
-      <h2>What a core subject teacher would enter each month ${ex}</h2>
-      <div class="table-wrap"><table class="entry">
-        <thead><tr><th>Bobae</th><th class="num">Target</th><th class="num">Sep</th><th class="num">Oct</th><th class="num">Rate</th><th>Feedback (October)</th></tr></thead>
-        <tbody>
-          ${[["Breck", 85, 78, 84], ["Coleta", 70, 62, 66], ["Dennis", 90, 91, 93]].map(([n, t, s, o]) => { const r = Math.round((o / t) * 100), [b, c] = pdeBand(r);
-            return `<tr><td><b>${n}</b></td><td class="num">${t}%</td><td class="num">${s}</td><td class="num"><input class="score" value="${o}" disabled></td><td class="num"><span class="badge ${c}">${r}%</span></td><td><input disabled placeholder="One line of feedback"></td></tr>`; }).join("")}
-        </tbody></table></div>
-      <h2>What the Director would see ${ex}</h2>
-      <div class="stats">
-        <div class="stat"><div class="k">Goals on track (school)</div><div class="v">71%</div></div>
-        <div class="stat"><div class="k">Bobaes off track in 2+ subjects</div><div class="v">14</div></div>
-        <div class="stat"><div class="k">Average core values (out of 20)</div><div class="v">15.2</div></div>
-        <div class="stat"><div class="k">Monthly scores entered</div><div class="v">88%</div></div>
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>Grade</th><th class="num">Goals on track</th><th class="num">Off track</th><th class="num">Core values /20</th></tr></thead>
-        <tbody>${[["G6", 74, 2, 15.8], ["G7", 68, 3, 14.9], ["G8", 70, 4, 15.1], ["G9-1", 66, 5, 14.6]].map(([g, a, b, c]) => `<tr><td>${g}</td><td class="num">${a}%</td><td class="num">${b}</td><td class="num">${c}</td></tr>`).join("")}</tbody></table></div>
-      <div class="two-col" style="grid-template-columns:1fr 1fr">
-        <div><h3>Subject ranking: goals met</h3><div class="table-wrap"><table><thead><tr><th>#</th><th>Subject</th><th class="num">Goals met</th><th class="num">Avg rate</th></tr></thead><tbody>
-          ${[["Chinese", 78, 101], ["Science", 72, 98], ["Maths", 64, 95], ["English", 51, 91]].map(([s, m, r], i) => `<tr><td>${i + 1}</td><td>${s}</td><td class="num">${m}%</td><td class="num">${r}%</td></tr>`).join("")}</tbody></table></div></div>
-        <div><h3>Help needed</h3><div class="table-wrap"><table><thead><tr><th>Bobae</th><th>Grade</th><th>Off track in</th></tr></thead><tbody>
-          ${[["Coleta", "G8", "English, Science"], ["Ethan", "G9-1", "Maths, English"], ["Lily", "G9-1", "Maths (2 months)"]].map(([n, g, s]) => `<tr><td>${n}</td><td>${g}</td><td class="small">${s}</td></tr>`).join("")}</tbody></table></div></div>
-      </div>
-      <p class="small muted">Parents would see the same cards as their child, plus a box to reply.</p>`,
-    values: `
-      <h2>Core values rubric</h2>
-      <p class="small muted">From the current PDE template. Each value is rated 1–4. Subject teachers rate the first two; the advisor rates all five.</p>
-      <div class="table-wrap"><table>
-        <thead><tr><th>Core value</th><th>Rated by</th><th>Beginning (1)</th><th>Developing (2)</th><th>Proficient (3)</th><th>Advanced (4)</th></tr></thead>
-        <tbody>${PDE_VALUES.map((x) => `<tr><td><b>${esc(x.v)}</b><div class="small muted">${esc(x.ind)}</div></td><td class="small">${esc(x.by)}</td>${x.r.map((t) => `<td class="small">${esc(t)}</td>`).join("")}</tr>`).join("")}</tbody>
-      </table></div>`,
-    teacher: `
-      <h2>Teacher goals ${ex}</h2>
-      <p class="small muted">For teachers who teach every class (ICT, Art, PE …): one goal and action plan per division. Example from ICT, 2025–26.</p>
-      ${[["Primary School (Grades 2–5)", "By the end of the year, 85% of Primary students will design, fix and complete their own simple programs and digital projects.",
-          ["Model debugging techniques; students build interactive stories, thinking through problems step by step.", "Run real-world data experiments; students organise results into spreadsheets and charts.", "Guide students to curate a digital folder showing their growth in typing, design and organisation."]],
-         ["Middle School (Grades 6–8)", "Every student completes a real-world capstone project that combines computing and data management.",
-          ["Move students from block coding to text-based languages through digital art and games.", "Facilitate mobile-app prototypes with a focus on user experience.", "Lead seminars on AI and privacy; students research and present arguments."]],
-         ["Grades 9–10 (IGCSE ICT 0417)", "100% pass rate, with 70% of students at A*–B, through practical training and exam mastery.",
-          ["Bi-weekly diagnostic theory tests so students close their own gaps.", "Monthly timed practical sprints under exam conditions.", "Workshops on complex spreadsheet formulas and CSS; coaching on structured written answers."]]]
-        .map(([d, g, plan]) => `<div class="card"><h3>${esc(d)}</h3><p class="small"><b>Goal:</b> ${esc(g)}</p><ul class="small">${plan.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>
-          <p class="small muted">End of year: the teacher records whether the goal was met, with evidence.</p></div>`).join("")}`,
-    questions: `
-      <h2>Questions for the committee</h2>
-      <p class="small">Initial discussion points. The app is ready to support whatever the school decides; the <b>educational decisions belong to the committee</b>. Nothing here is school policy yet.</p>
-      ${PDE_QUESTIONS.map((x, i) => `
-        <div class="card">
-          <h3>${i + 1}. ${x.q}</h3>
-          ${x.why ? `<p class="small muted" style="margin-top:0">${x.why}</p>` : ""}
-          ${x.options ? `<ul class="small">${x.options.map((o) => `<li>${o}</li>`).join("")}</ul>` : ""}
-          ${x.body || ""}
-          ${x.suggest ? `<p class="small"><span class="badge info">Suggestion</span> ${x.suggest}</p>` : ""}
-        </div>`).join("")}
-      <div class="card" style="border-color:var(--accent)">
-        <h3>A possible first step <span class="badge">Proposal, for the committee to accept or change</span></h3>
-        <ul class="small">${PDE_FIRST_STEP.map((x) => `<li>${x}</li>`).join("")}</ul>
-        <p class="small muted">The goal-setting already built in the app (target, goal and action plan for the four core subjects) is a starting point and can be changed once the committee decides.</p>
-      </div>
-      <p class="small">Proposed timing: the committee answers these in <b>Fall 2026</b>; PDE opens for one grade as a pilot, then for everyone in <b>Spring 2027</b>.</p>
-      ${isAdmin() ? `<div class="card" style="border-style:dashed"><h3>ICT notes <span class="badge">Only admins see this</span></h3>
-        <p class="small"><b>Student sign-in:</b> every bobae has a Microsoft school account, so G6–G12 can sign in to PDE. Before the pilot: run a short sign-in training per class and standardise account names so they're easy to remember (the current pattern is <code>fullname.calledname + graduation year</code>, e.g. <code>eunseongchoi.eden2033@</code>). Check G11–G12 Teams access at the same time.</p></div>` : ""}`,
-    goals: `<div id="pdeGoals"></div>`,
-  }[sec];
+  const secs = [["map", "How PDE works"], ["goals", "Bobae goals (live)"]];
+  const sec = secs.some(([k]) => k === S.pdeSec) ? S.pdeSec : "map";
   main.innerHTML = `
-    ${sec === "goals"
-      ? notice("ok", "<b>Bobae goals are live.</b> Bobaes enter a target, goal and action plan for each core subject; you can read them and add feedback. The rest of PDE (monthly scores, core values) is still being designed with the teacher committee.")
-      : notice("warn", "<b>Work in progress.</b> Academic Purpose-Driven Education is being designed with a committee of teachers. These pages are a preview to discuss; nothing here is saved, and all numbers are examples.")}
-    <div class="row" style="gap:6px;margin-bottom:14px">${PDE_SECTIONS.map(([k, n]) => `<button class="btn small ${k === sec ? "primary" : ""}" data-pde="${k}">${n}</button>`).join("")}</div>
-    ${body}`;
+    <div class="row" style="gap:6px;margin-bottom:14px">${secs.map(([k, n]) => `<button class="btn small ${k === sec ? "primary" : ""}" data-pde="${k}">${n}</button>`).join("")}</div>
+    ${sec === "map" ? `
+      <img src="pde-flow-map.png" alt="How PDE works: set goals, teacher agrees and supports, track progress, PDE awards" style="display:block;width:100%;max-width:980px;margin:0 auto;border:1px solid var(--border);border-radius:12px">
+      <div class="card" style="max-width:980px;margin:16px auto 0"><h3>How PDE works at WZFS</h3>
+        <p class="small">Every semester, each bobae sets a <b>target score</b>, a <b>goal</b> and an <b>action plan</b> for each core subject. The subject teacher agrees the goal, adds how they will help, and gives feedback through the semester. Each month the score is compared with the target, and the advisor follows up with anyone off track. At the end of the semester the advisors and co-advisors choose the PDE awards — <b>Goal Master</b>, <b>Excellence</b> and <b>Resilience</b> — which appear on the report card like every other award.</p>
+        <p class="small">Core values are rated 1–4 each semester: subject teachers rate the first two values, the advisor rates all five. One semester at a time — targets, progress and behaviour-card counts reset each semester.</p>
+      </div>`
+    : `<div id="pdeGoals"></div>`}`;
   $$("[data-pde]", main).forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.pdeSec = b.dataset.pde; render(); window.scrollTo(0, 0); }));
   if (sec === "goals") viewPdeGoals($("#pdeGoals"));
 }
