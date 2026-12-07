@@ -34,9 +34,9 @@
     else if ((m = t.match(/^(.*?)\s+[–-]\s+(.+)$/))) { t = m[1]; level = m[2]; }
     return { title: t, level };
   };
-  const nameHtml = (n) => { const m = String(n || "").match(/^(.*?)\s*(\(.+\))\s*$/); return m ? `${esc(m[1])} <span class="called">${esc(m[2])}</span>` : esc(n); };
-  const nameSize = (n, big) => { const l = String(n || "").length; return big ? (l > 34 ? 21 : l > 26 ? 25 : 29) : (l > 34 ? 17 : 22); };
-  const titleSize = (s) => { const l = String(s || "").length; return l > 40 ? 15 : l > 26 ? 18 : 21; };
+  const nameHtml = (n) => { const m = String(n || "").match(/^(.*?)\s*(\(.+\))\s*$/); return m ? `${esc(m[1])}<span class="called">${esc(m[2])}</span>` : esc(n); };
+  const nameSize = (n, big) => { const l = String(n || "").length; return big ? (l > 34 ? 18 : l > 26 ? 22 : 26) : (l > 34 ? 17 : 22); };
+  const titleSize = (s) => { const l = String(s || "").length; return l > 40 ? 13 : l > 26 ? 15.5 : 18; };
 
   // Placement → metallic pill (preset: 1st/Champion=gold, 2nd=silver, 3rd=bronze, platinum=#D9DADE).
   const pillFor = (lvl) => {
@@ -58,11 +58,13 @@
   };
 
   const frame = `<div class="frame-o"></div><div class="frame-i"></div><div class="dia tl"></div><div class="dia tr"></div><div class="dia bl"></div><div class="dia br"></div>`;
-  const head = `<div class="head"><img src="cert/wzfs-logo.png" alt=""><div class="school">Weihai Zhongshi Foreign School</div><div class="city">Weihai City, Shandong, China</div></div>`;
-  const rule = (cls, color) => `<svg class="${cls}" viewBox="0 0 128 6" aria-hidden="true"><line x1="0" y1="3" x2="54" y2="3" stroke="${color}" stroke-width=".8"/><line x1="74" y1="3" x2="128" y2="3" stroke="${color}" stroke-width=".8"/><polygon points="64,0 67,3 64,6 61,3" fill="${color}"/><circle cx="57.5" cy="3" r=".9" fill="${color}"/><circle cx="70.5" cy="3" r=".9" fill="${color}"/></svg>`;
+  const rule = (cls, color, plain) => plain
+    ? `<svg class="${cls}" viewBox="0 0 128 6" aria-hidden="true"><line x1="0" y1="3" x2="128" y2="3" stroke="${color}" stroke-width=".8"/></svg>`
+    : `<svg class="${cls}" viewBox="0 0 128 6" aria-hidden="true"><line x1="0" y1="3" x2="54" y2="3" stroke="${color}" stroke-width=".8"/><line x1="74" y1="3" x2="128" y2="3" stroke="${color}" stroke-width=".8"/><polygon points="64,0 67,3 64,6 61,3" fill="${color}"/><circle cx="57.5" cy="3" r=".9" fill="${color}"/><circle cx="70.5" cy="3" r=".9" fill="${color}"/></svg>`;
+  const head = `<div class="head"><img src="cert/wzfs-logo.png" alt=""><div class="school">Weihai Zhongshi Foreign School</div><div class="city">Weihai City, Shandong Province, China</div>${rule("hrule", "var(--gold)")}</div>`;
   const signs = (data.signatories || []).map((s) => `<div class="sign"><div class="sig">${s.sig ? `<img src="${esc(s.sig)}" alt="">` : ""}</div>
     <div class="sigline"></div><div class="who">${esc(s.name)}</div><div class="role">${esc(s.title)}</div></div>`);
-  const signsRow = `<div class="signs">${signs[0] || ""}<div class="wasc"><div class="cap">Accredited by</div><img src="cert/wasc-logo.png" alt="WASC"><div class="cap">WASC</div></div>${signs[1] || ""}</div>`;
+  const signsRow = `<div class="signs">${signs[0] || ""}<div class="wasc"><div class="cap top">Accredited by</div><img src="cert/wasc-logo.png" alt="WASC"><div class="cap">Western Association of Schools and Colleges</div></div>${signs[1] || ""}</div>`;
   // An editable text block; the librarian's correction (if any) replaces the generated text.
   const ed = (id, field, cls, html, style = "") => { const k = `${id}|${field}`; return `<div class="${cls}${edits[k] != null ? " edited" : ""}" contenteditable data-k="${esc(k)}" style="${style}">${edits[k] != null ? edits[k] : html}</div>`; };
   const levelHtml = (it, level) => {
@@ -85,10 +87,10 @@
       const kicker = t4.kicker || (m ? "The Award of" : ""), big = t4.title || (m ? m[1] : title);
       const lead = (level ? (t4.lead || "through sustained demonstration of exemplary “{level}” is the worthy recipient of") : "is the worthy recipient of").replace("{level}", esc(level));
       return `<section class="cert land t4">${frame}${head}
-      <div class="main"><img class="wm" src="cert/crest-mark.png" alt="">
+      <div class="main">
         ${ed(it.id, "intro", "intro", esc(t4.intro))}
         ${ed(it.id, "name", "script", esc(it.name))}
-        ${rule("nrule", "var(--gold)")}
+        ${rule("nrule", "var(--gold)", true)}
         ${ed(it.id, "lead", "lead", lead, "max-width:180mm")}
         ${kicker ? ed(it.id, "kicker", "kicker", esc(kicker)) : ""}
         ${ed(it.id, "award", "ptitle", esc(big), `font-size:${big.length > 34 ? 17 : big.length > 24 ? 20 : 22.5}pt`)}
