@@ -298,6 +298,52 @@ function viewPdeCards(box) {
   }));
 }
 
+// Leadership: PDE block for the Dashboard (Principal, division heads, HOD — read only)
+function pdeLeaderBlock() {
+  if (!S.pde.loaded) return "";
+  const grades = P().grades.filter((g) => rosterFor(g).length);
+  if (!grades.length) return "";
+  const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
+  const rows = grades.map((g) => {
+    const r = rosterFor(g), sb = pdeSubjectsFor(g);
+    const set = r.reduce((t, s) => t + sb.filter((y) => goalOf(s.f.Title, y)).length, 0);
+    const targets = S.pde.goals.filter((gl) => gl.f.Grade === g && !blank(gl.f.TargetScore)).map((gl) => Number(gl.f.TargetScore));
+    const yellow = r.reduce((t, s) => t + yellowTotal(s.f.Title), 0);
+    const green = r.reduce((t, s) => t + greenTotal(s.f.Title), 0);
+    const attn = r.filter((s) => yellowTotal(s.f.Title) > 0 || (sb.length && sb.filter((y) => goalOf(s.f.Title, y)).length < Math.ceil(sb.length / 2))).length;
+    return { g, n: r.length, slots: r.length * sb.length, set, targets, yellow, green, attn };
+  });
+  const tot = (k) => rows.reduce((t, r) => t + r[k], 0);
+  const allT = rows.flatMap((r) => r.targets);
+  const avgT = allT.length ? Math.round(allT.reduce((a, b) => a + b, 0) / allT.length) : null;
+  const attnStudents = grades.flatMap((g) => rosterFor(g).map((s) => ({ st: s.f, g }))).filter(({ st }) => {
+    const sb = pdeSubjectsFor(st.Grade);
+    return yellowTotal(st.Title) > 0 || (sb.length && sb.filter((y) => goalOf(st.Title, y)).length < Math.ceil(sb.length / 2));
+  }).slice(0, 20);
+  return `<h2 style="margin-top:26px">PDE this semester <span class="badge info">${esc(termLabel())}</span></h2>
+    <p class="small muted">Bobae goals and behaviour cards. Everything resets each semester.</p>
+    <div class="stats">
+      <div class="stat"><div class="k">Goals set (school)</div><div class="v">${pct(tot("set"), tot("slots"))}%</div></div>
+      <div class="stat"><div class="k">Average target</div><div class="v">${avgT === null ? "–" : avgT + "%"}</div></div>
+      <div class="stat"><div class="k">Yellow cards</div><div class="v">${tot("yellow")}</div></div>
+      <div class="stat"><div class="k">Green cards</div><div class="v">${tot("green")}</div></div>
+      <div class="stat"><div class="k">Bobaes needing attention</div><div class="v">${rows.reduce((t, r) => t + r.attn, 0)}</div></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Grade</th><th>Advisor</th><th class="num">Bobaes</th><th class="num">Goals set</th><th class="num">Average target</th><th class="num">Yellow</th><th class="num">Green</th><th class="num">Need attention</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td><b>${esc(r.g)}</b></td><td class="small">${esc(advisorName(r.g))}</td><td class="num">${r.n}</td>
+        <td class="num">${r.slots ? `${r.set}/${r.slots} (${pct(r.set, r.slots)}%)` : "–"}</td>
+        <td class="num">${r.targets.length ? Math.round(r.targets.reduce((a, b) => a + b, 0) / r.targets.length) + "%" : "–"}</td>
+        <td class="num">${r.yellow || ""}</td><td class="num">${r.green || ""}</td><td class="num">${r.attn || ""}</td></tr>`).join("")}</tbody></table></div>
+    ${attnStudents.length ? `<h3 style="margin-top:16px">Students needing attention <span class="small muted">(yellow cards this semester, or goals set in under half of their subjects)</span></h3>
+      <div class="table-wrap"><table><thead><tr><th>Bobae</th><th>Grade</th><th>Advisor</th><th>Why</th></tr></thead><tbody>
+      ${attnStudents.map(({ st, g }) => { const why = [], sb = pdeSubjectsFor(st.Grade), setN = sb.filter((y) => goalOf(st.Title, y)).length;
+        if (yellowTotal(st.Title) > 0) why.push(`${yellowTotal(st.Title)} yellow card(s)`);
+        if (sb.length && setN < Math.ceil(sb.length / 2)) why.push(`goals set in ${setN}/${sb.length} subjects`);
+        return `<tr><td><b>${esc(st.CalledName || st.FullName)}</b></td><td>${esc(g)}</td><td class="small">${esc(advisorName(g))}</td><td class="small">${why.map(esc).join("; ")}</td></tr>`; }).join("")}
+      </tbody></table></div>` : ""}`;
+}
+
 // ── Setup → 7 · PDE site ─────────────────────────────────────
 function pdeListSpecs() {
   const l = PD().lists;

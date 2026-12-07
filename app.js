@@ -1096,6 +1096,7 @@ function viewReview(main) {
           <td style="white-space:nowrap"><button class="btn small" data-rev="${esc(s.g)}">Review</button>
             ${canApproveGrade(s.g) && !isMidterm() ? (s.ok && !s.changed ? `<button class="btn small" data-undo="${esc(s.g)}">Withdraw</button>` : `<button class="btn small ${s.ready ? "primary" : ""}" data-ok="${esc(s.g)}">${s.ok ? "Give again" : "Give go-ahead"}</button>`) : ""}</td></tr>`).join("")}
       </tbody></table></div>
+    ${isLeader() ? pdeLeaderBlock() : ""}
     <div id="revDetail"></div>`;
   if (g) {
     const rows = S.marks[g] || [];
