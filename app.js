@@ -653,7 +653,7 @@ function viewEntry(main) {
     <div id="flash"></div>
     ${submitted && mine && !isAdmin() ? notice("ok", "Submitted to the advisor. To change something, ask your grade advisor to reopen it.") : ""}
     ${supervisor ? notice("warn", "You are editing another teacher's class as advisor. Changes are logged in SharePoint version history.") : ""}
-    <div class="legend"><b>Behaviour:</b> ${scale.map((b) => `<span>${b.value} = ${esc(b.label)}</span>`).join("")}<span>· Score 0–100 (Schoology score)</span><span>· ⚑ = the advisor should raise this at the parent meeting</span></div>
+    <div class="legend"><b>Behaviour:</b> ${scale.map((b) => `<span>${b.value} = ${esc(b.label)}</span>`).join("")}<span>· Score 60–100 — 60 is the pass mark</span><span>· ⚑ = the advisor should raise this at the parent meeting</span></div>
     <div class="table-wrap"><table class="entry">
       <thead><tr><th>#</th><th>Student</th><th class="num">Score <span class="small muted">(Schoology score)</span></th><th>Behaviour</th><th>Remark (optional, max ${P().remarkMaxLength})</th><th class="center" title="Flag a concern for the advisor">⚑ Flag</th><th></th>${editable && (mine || isAdmin()) ? "<th></th>" : ""}</tr></thead>
       <tbody>
@@ -715,7 +715,7 @@ function viewEntry(main) {
       const t = score.value.trim();
       if (t === "") { score.classList.remove("invalid"); return save({ Score: null }); }
       const n = Number(t);
-      if (!Number.isFinite(n) || n < 0 || n > 100) { score.classList.add("invalid"); state.className = "rowstate err"; state.textContent = "0–100"; return; }
+      if (!Number.isFinite(n) || n < 60 || n > 100) { score.classList.add("invalid"); state.className = "rowstate err"; state.textContent = "60–100 (pass mark)"; return; }
       score.classList.remove("invalid"); score.value = roundScore(n); save({ Score: roundScore(n) });
     };
     score.onkeydown = (e) => {
@@ -1720,7 +1720,7 @@ async function upsert(listName, records, keyOf, existing) {
 function healthChecks() {
   const rows = allMarks(), ids = new Set(S.students.map((s) => s.f.Title));
   const orphans = [...rows, ...S.awards, ...S.comments].filter((r) => r.f.StudentID && !ids.has(r.f.StudentID));
-  const badScore = rows.filter((r) => !blank(r.f.Score) && (Number(r.f.Score) < 0 || Number(r.f.Score) > 100));
+  const badScore = rows.filter((r) => !blank(r.f.Score) && (Number(r.f.Score) < 60 || Number(r.f.Score) > 100));
   const dupes = P().grades.reduce((n, g) => n + gradeChecks(g).dupes.length, 0);
   const noPhoto = S.students.filter((s) => !(S.photos || {})[s.f.Title]);
   return { rows: rows.length, filled: rows.filter((r) => !blank(r.f.Score)).length, orphans, badScore, dupes, noPhoto };
@@ -1731,7 +1731,7 @@ function healthCard() {
     <p class="small">${esc(termLabel())}: <b>${h.rows}</b> marks rows, <b>${h.filled}</b> with a score · ${S.students.length} bobaes · ${S.awards.length} awards · ${S.comments.length} comments</p>
     <div class="table-wrap"><table class="small"><tbody>
       <tr><td>Rows whose Student ID isn't in the roster (old ID or removed bobae)</td><td class="num">${ok(h.orphans.length)}</td></tr>
-      <tr><td>Scores outside 0–100</td><td class="num">${ok(h.badScore.length)}</td></tr>
+      <tr><td>Scores outside 60–100</td><td class="num">${ok(h.badScore.length)}</td></tr>
       <tr><td>Duplicate subject rows (same bobae, subject and level, two teachers)</td><td class="num">${ok(h.dupes)}</td></tr>
       <tr><td>Bobaes without a photo</td><td class="num">${h.noPhoto.length ? `<span class="badge warn" title="${esc(h.noPhoto.map((s) => s.f.FullName).join(", "))}">${h.noPhoto.length}</span>` : `<span class="badge ok">0</span>`}</td></tr>
       <tr><td>Deleted in the last 7 days (recycle bin, restorable for 93 days)</td><td class="num" id="hcBin"><button class="btn small" id="hcBinBtn">Check</button></td></tr>
@@ -2268,7 +2268,7 @@ function viewHelp(main) {
     <h1>Help</h1>
     <div class="card"><h3>Entering marks</h3><ol class="steps small">
       <li><b>My classes → + Add a class</b>. Pick the grade and subject. Untick students who don't take it. For split groups (e.g. Chinese levels) type the group name.</li>
-      <li>Type a score (0–100, Schoology score), press <b>Enter</b> to move to the next student. Pick behaviour 1–4 and add a short remark if you like.</li>
+      <li>Type a score (60–100 — 60 is the pass mark at WZFS), press <b>Enter</b> to move to the next student. Pick behaviour 1–4 and add a short remark if you like.</li>
       <li>Every change saves on its own. "Saved ✓" appears at the end of the row.</li>
       <li>When the class is finished, press <b>Submit to advisor</b>.</li></ol></div>
     <div class="card"><h3>Who can see what</h3><ul class="small">
