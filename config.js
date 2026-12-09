@@ -174,6 +174,13 @@ window.APP_CONFIG = {
     "randy@zhongshischool.org": { name: "Chinese", grades: ["G6", "G7", "G8", "G9-1", "G9-2", "G10", "G11", "G12", "ZSA"],
       match: "chinese|hsk|yct" },                                                           // Randy Wang
   },
+  // Certificate reps: verify and print their department's certificates. One person per department (English,
+  // Science, Maths, Primary...), edited on Setup → step 3 in the same "email = Department" style as division heads.
+  // Awards are always entered by teachers (the award is what prints on the report card); the rep only checks and
+  // prints. Paper certificates that already exist (DHSS, PTL) are ticked "already prepared" and never print.
+  certificateReps: {},
+  // Catch-up: show "(Midterm)"-tagged catalogue awards during the Final period, so advisors can finish late entries.
+  awardCatchup: false,
   // Admin team: the only people who can generate report cards (Export tab). Admins are included automatically.
   reportTeam: [
     "rpark@zhongshischool.org",        // Ryan Park, Registrar

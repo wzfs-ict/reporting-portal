@@ -94,6 +94,7 @@
         ${ed(it.id, "lead", "lead", lead, "max-width:180mm")}
         ${kicker ? ed(it.id, "kicker", "kicker", esc(kicker)) : ""}
         ${ed(it.id, "award", "ptitle", esc(big), `font-size:${big.length > 34 ? 17 : big.length > 24 ? 20 : 22.5}pt`)}
+        ${it.detail ? ed(it.id, "detail", "detail", esc(it.detail)) : ""}
         <div class="term">for the School Year <span style="white-space:nowrap">${esc(opts.year)}</span>.</div>
         <div class="conferred">${conferredHtml}</div>
       </div>
@@ -122,6 +123,7 @@
         ${rule("nrule", accent)}
         ${t.lead === "" ? "" : ed(it.id, "lead", "lead", esc(t.lead || "for"), "max-width:150mm")}
         ${ed(it.id, "award", titleCls, esc(title), `font-size:${titleSize(title)}pt`)}
+        ${it.detail ? ed(it.id, "detail", "detail", esc(it.detail)) : ""}
         ${levelHtml(it, level)}
         ${after ? ed(it.id, "after", "after", esc(after), "max-width:150mm") : ""}
         <div class="gap"></div>

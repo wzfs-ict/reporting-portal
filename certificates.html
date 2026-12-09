@@ -92,6 +92,12 @@
   .t1 .title.navy { color: var(--navy); }
   .t2 .title { color: var(--navy); }
   .t3 .title { color: var(--greenDark); }
+  /* Optional one line from the award (e.g. "Project Name: True Frame"). The name block tightens so the
+     fixed layout keeps its bottom margin. */
+  .detail { font-size: 10.5pt; font-style: italic; line-height: 1.25; color: var(--navy); margin: -1.5mm 0 3mm; max-width: 160mm; text-align: center; }
+  .main:has(.detail) .name { margin-bottom: 5mm; }
+  .t3 .detail { color: var(--greenDark); }
+  .land .detail { margin: 1mm 0 4mm; max-width: 150mm; }
 
   /* Placement / level: metallic pill where there is one, otherwise a small-caps line */
   .pill { display: inline-block; padding: 1mm 9mm; border-radius: 999px; font-weight: 700; font-size: 12.5pt;

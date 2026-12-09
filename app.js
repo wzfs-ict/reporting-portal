@@ -238,6 +238,11 @@ const isReportTeam = () => isAdmin() || (P().reportTeam || []).map(lc).includes(
 const headGrades = () => (P().divisionHeads || {})[S.me] || [];
 // Department heads (config departmentHeads): read-only view of their subject across the upper school.
 const deptCfg = () => (P().departmentHeads || {})[S.me];
+// Certificate reps (config certificateReps): verify and print their department's certificates.
+const certRep = () => (P().certificateReps || {})[lc(S.me)];
+const CERT_DEPTS = ["English", "Science", "Maths", "Primary", "Humanities", "Chinese", "School"];
+// Which department a category's certificates belong to: the Dept set on its catalogue rows (blank = School).
+const deptOfCat = (cat) => { const rows = (S.catalogueAll || []).filter((c) => lc(c.f.Category) === lc(cat) && c.f.Dept); return rows[0]?.f.Dept || "School"; };
 const isHodOnly = () => Boolean(deptCfg()) && (!realAdmin() || Boolean(S.viewAs));
 const usePreviewMode = () => localStorage.getItem("pde_preview_as_student") === "true";
 const deptMatch = (d, subject) => new RegExp(d.match, "i").test(subject || "");
@@ -268,7 +273,7 @@ function tabsFor() {
   if (isReportTeam() && !teaches) return [["export", "Report cards"], ["transcript", "Transcripts"], ["certs", "Certificates"], ...(viewGrades().length ? [["advisor", "Advisor view"]] : []), ["help", "Help"]];
   const t = [["classes", "My classes"], ["awards", "Awards"]];
   if (reviewGrades().length) t.unshift(["review", canApprove() ? "Principal review" : `Review (${reviewGrades()[0]}–${reviewGrades().slice(-1)[0]})`]);
-  if (isLibrarian() || isAdmin()) t.push(["certs", "Certificates"]);
+  if (isLibrarian() || isAdmin() || certRep()) t.push(["certs", "Certificates"]);
   if (viewGrades().length) t.push(["advisor", headGrades().length && !advisorGrades().length && !isLeader() ? "Division view" : "Advisor view"]);
   if (deptCfg()) t.push(["dept", `${deptCfg().name} department`]);
   if (isReportTeam()) t.push(["export", "Report cards"], ["transcript", "Transcripts"]);
@@ -1135,46 +1140,62 @@ function viewReview(main) {
 
 // ── Certificates (Librarian): what to print, class by class, and what's done ──
 // Every award this semester except service points. "Printed" is ticked here and kept in SharePoint.
+// Department certificates print only after the department rep verifies them (Setup → step 3). Awards ticked
+// "already prepared" at entry (DHSS, PTL — paper exists) never print but still count for the report card.
 function viewCerts(main) {
   const order = P().grades;
+  const meRep = certRep();
   const certs = S.awards.filter((a) => !a.f.Points && a.f.CertificateType !== "Service Points")
-    .map((a) => { const st = studentById(a.f.StudentID)?.f || {}; return { a, grade: a.f.Grade || st.Grade || "", name: st.CertificateName || a.f.FullName || "", called: st.CalledName || a.f.CalledName || "" }; })
+    .map((a) => { const st = studentById(a.f.StudentID)?.f || {}; return { a, dept: deptOfCat(a.f.Category), grade: a.f.Grade || st.Grade || "", name: st.CertificateName || a.f.FullName || "", called: st.CalledName || a.f.CalledName || "" }; })
+    .filter((c) => !meRep || c.dept === meRep)
     .sort((x, y) => order.indexOf(x.grade) - order.indexOf(y.grade) || x.name.localeCompare(y.name) || (x.a.f.AwardName || "").localeCompare(y.a.f.AwardName || ""));
   const F = S.certF = S.certF || { grade: "", cat: "", status: "todo" };
   const cats = [...new Set(certs.map((c) => c.a.f.Category).filter(Boolean))].sort();
   const shown = certs.filter((c) => (!F.grade || c.grade === F.grade) && (!F.cat || c.a.f.Category === F.cat)
-    && (F.status === "all" || (F.status === "done") === !!c.a.f.Printed));
+    && (F.status === "all" ? true : F.status === "done" ? !!c.a.f.Printed : F.status === "prepared" ? !!c.a.f.NoPrint : !c.a.f.Printed && !c.a.f.NoPrint));
+  // What may go to the printer: not "already prepared", and either a school certificate (the librarian's own)
+  // or a department certificate the rep has verified.
+  const printable = shown.filter((c) => !c.a.f.NoPrint && (c.dept === "School" || !!c.a.f.Verified));
+  const waiting = shown.filter((c) => !c.a.f.NoPrint && !c.a.f.Printed && c.dept !== "School" && !c.a.f.Verified).length;
   const byGrade = order.map((g) => [g, shown.filter((c) => c.grade === g)]).filter(([, l]) => l.length);
   const done = certs.filter((c) => c.a.f.Printed).length;
+  const prepared = certs.filter((c) => c.a.f.NoPrint).length;
+  const canVerify = (c) => isAdmin() || isLibrarian() || (!!meRep && c.dept === meRep);
   const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
   main.innerHTML = `
     <div class="no-print">
       <h1>Certificates</h1>
-      <p class="lede"><span class="badge info">${esc(P().semester)} ${esc(P().academicYear)}</span> Every certificate given this semester, class by class. Print the list, print the certificates, then tick them off.</p>
+      <p class="lede"><span class="badge info">${esc(P().semester)} ${esc(P().academicYear)}</span> ${meRep
+        ? `Every <b>${esc(meRep)}</b> certificate this semester. Check each award, tick <b>Verified</b>, then print — only verified certificates print. Teachers enter the awards (that is what puts them on the report card); you check and print.`
+        : `Every certificate given this semester, class by class. Department certificates print only after the department rep verifies them. Awards marked "already prepared" (DHSS, PTL) have a paper certificate already and never print here. Print the list, print the certificates, then tick them off.`}</p>
       <div id="flash"></div>
       <div class="stats">
         <div class="stat"><div class="k">Certificates</div><div class="v">${certs.length}</div></div>
-        <div class="stat"><div class="k">To print</div><div class="v">${certs.length - done}</div></div>
+        <div class="stat"><div class="k">To print</div><div class="v">${certs.filter((c) => !c.a.f.Printed && !c.a.f.NoPrint).length}</div></div>
         <div class="stat"><div class="k">Printed</div><div class="v">${done}</div></div>
+        <div class="stat"><div class="k">Already prepared</div><div class="v">${prepared}</div></div>
       </div>
       <div class="row" style="margin-bottom:12px;align-items:flex-end">
         <label style="max-width:160px"><span>Class</span>${sel("cfGrade", [["", "All classes"], ...order.filter((g) => certs.some((c) => c.grade === g)).map((g) => [g, `${g} (${certs.filter((c) => c.grade === g).length})`])], F.grade)}</label>
         <label style="max-width:240px"><span>Award type</span>${sel("cfCat", [["", "All types"], ...cats.map((c) => [c, c])], F.cat)}</label>
-        <label style="max-width:180px"><span>Show</span>${sel("cfStatus", [["todo", "Still to print"], ["done", "Printed"], ["all", "All"]], F.status)}</label>
+        <label style="max-width:180px"><span>Show</span>${sel("cfStatus", [["todo", "Still to print"], ["done", "Printed"], ["prepared", "Already prepared"], ["all", "All"]], F.status)}</label>
         <button class="btn primary" id="cfPrint">🖨 Print this list</button>
-        ${shown.length ? `<button class="btn primary" id="cfCerts">🎓 Print certificates (${shown.length})</button>` : ""}
+        ${printable.length && F.status !== "done" ? `<button class="btn primary" id="cfCerts">🎓 Print certificates (${printable.length})</button>` : ""}
         <button class="btn" id="cfXlsx">Excel</button>
-        ${F.status !== "done" && shown.length ? `<button class="btn" id="cfMark">Mark all shown as printed</button>` : ""}
+        ${F.status !== "done" && printable.length ? `<button class="btn" id="cfMark">Mark all shown as printed</button>` : ""}
+        ${(meRep || isAdmin()) && F.status !== "done" && shown.some((c) => canVerify(c) && !c.a.f.Verified) ? `<button class="btn" id="cfVerify">Verify all shown</button>` : ""}
+        ${waiting ? `<span class="small muted">${waiting} waiting for department verification</span>` : ""}
       </div>
     </div>
     <div class="cert-list">
       <h2 style="margin-top:0">Certificates to print · ${esc(P().semester)} ${esc(P().academicYear)}${F.grade ? ` · ${esc(F.grade)}` : ""}${F.cat ? ` · ${esc(F.cat)}` : ""}</h2>
       ${byGrade.map(([g, l]) => `<div class="cert-grade">
         <h3>${esc(g)} · ${esc(advisorName(g))} <span class="small muted">${l.length} certificate${l.length > 1 ? "s" : ""}</span></h3>
-        <div class="table-wrap"><table><thead><tr><th style="width:40px;text-align:center">✓</th><th>Name on certificate</th><th>Award</th><th>Certificate</th><th>Given by</th><th>Date</th></tr></thead><tbody>
-          ${l.map((c) => `<tr data-aid="${esc(c.a.id)}"><td style="text-align:center"><input type="checkbox" class="cPrinted" ${c.a.f.Printed ? "checked" : ""}></td>
+        <div class="table-wrap"><table><thead><tr><th style="width:40px;text-align:center">✓</th><th class="center">Verified</th><th>Name on certificate</th><th>Award</th><th>Certificate</th><th>Given by</th><th>Date</th></tr></thead><tbody>
+          ${l.map((c) => `<tr data-aid="${esc(c.a.id)}"><td style="text-align:center"><input type="checkbox" class="cPrinted" ${c.a.f.Printed ? "checked" : ""} ${c.a.f.NoPrint ? "disabled" : ""}></td>
+            <td class="center">${canVerify(c) ? `<input type="checkbox" class="cVerified" ${c.a.f.Verified ? "checked" : ""}>` : c.a.f.Verified ? `<span class="badge ok" title="Verified by ${esc(c.a.f.VerifiedBy || "")}">✓</span>` : `<span class="small muted">${c.dept === "School" ? "school" : esc(c.dept)}</span>`}</td>
             <td><b>${esc(c.name)}</b>${c.called && !c.name.includes(c.called) ? ` <span class="small muted">(${esc(c.called)})</span>` : ""}</td>
-            <td>${esc(c.a.f.AwardName)}</td><td class="small">${esc(c.a.f.CertificateType || "")}</td><td class="small">${esc(c.a.byName || c.a.f.AwardedBy || "")}</td><td class="small">${esc((c.a.f.AwardDate || "").slice(0, 10))}</td></tr>`).join("")}
+            <td>${esc(c.a.f.AwardName)}${c.a.f.Detail ? `<div class="small muted">${esc(c.a.f.Detail)}</div>` : ""}${c.a.f.NoPrint ? `<div class="small muted">already prepared</div>` : ""}</td><td class="small">${esc(c.a.f.CertificateType || "")}</td><td class="small">${esc(c.a.byName || c.a.f.AwardedBy || "")}</td><td class="small">${esc((c.a.f.AwardDate || "").slice(0, 10))}</td></tr>`).join("")}
         </tbody></table></div></div>`).join("") || `<p class="muted">${certs.length ? "Nothing here with these filters." : "No certificates have been given this semester yet."}</p>`}
     </div>`;
   const setF = (k) => (e) => { F[k] = e.target.value; render(); };
@@ -1187,13 +1208,14 @@ function viewCerts(main) {
     const printName = (n) => S.catalogue.some((x) => x.f.Title === n) ? n : String(n || "").replace(/\s*\(midterm\)\s*$/i, "");
     const custom = (a) => !S.catalogue.some((x) => x.f.Title === a.f.AwardName) && S.catalogue.some((x) => x.f.Category === a.f.Category && x.f.CustomTitle);
     const payload = { semester: P().semester, year: yearLong(), label: [F.grade, F.cat].filter(Boolean).join(" "), signatories: C2.signatories || [], templates: C2.templates || {},
-      items: shown.map((c) => ({ id: c.a.id, name: c.name, award: printName(c.a.f.AwardName), type: c.a.f.CertificateType, category: c.a.f.Category, grade: c.grade, teacherAward: custom(c.a) })) };
+      items: printable.map((c) => ({ id: c.a.id, name: c.name, award: printName(c.a.f.AwardName), type: c.a.f.CertificateType, category: c.a.f.Category, grade: c.grade, teacherAward: custom(c.a), detail: c.a.f.Detail || "" })) };
     try { localStorage.setItem("wzfs_cert_handoff_v1", JSON.stringify(payload)); } catch (e) { return flash("error", "Your browser blocked the hand-off (storage full or private mode)."); }
     if (!window.open("certificates.html", "_blank")) flash("warn", "Your browser blocked the new tab. Allow pop-ups for this site, then click again.");
     else flash("ok", `Opened ${shown.length} certificate${shown.length > 1 ? "s" : ""}. After printing, tick them off here (or “Mark all shown as printed”).`);
   };
   $("#cfXlsx").onclick = async () => { try { await loadXlsx(); download(sheetBook(shown.map((c) => ({ Class: c.grade, Name_on_certificate: c.name, Called_name: c.called, Student_ID: c.a.f.StudentID,
-    Award: c.a.f.AwardName, Certificate_type: c.a.f.CertificateType, Given_by: c.a.byName || c.a.f.AwardedBy, Date: (c.a.f.AwardDate || "").slice(0, 10), Printed: c.a.f.Printed ? "Yes" : "" })), "Certificates"),
+    Award: c.a.f.AwardName, Line_on_certificate: c.a.f.Detail || "", Certificate_type: c.a.f.CertificateType, Department: c.dept, Verified: c.a.f.Verified ? (c.a.f.VerifiedBy || "Yes") : "",
+    Already_prepared: c.a.f.NoPrint ? "Yes" : "", Given_by: c.a.byName || c.a.f.AwardedBy, Date: (c.a.f.AwardDate || "").slice(0, 10), Printed: c.a.f.Printed ? "Yes" : "" })), "Certificates"),
     `Certificates_${P().semester}${P().academicYear.slice(0, 4)}${F.grade ? "_" + F.grade : ""}.xlsx`); } catch (e) { flash("error", e.message); } };
   const setPrinted = async (ids, on) => {
     const res = await batch(ids.map((id) => ({ method: "PATCH", url: `${itemsUrl(L.awards)}/${id}/fields`, body: { Printed: on } })));
@@ -1205,8 +1227,24 @@ function viewCerts(main) {
     const id = cb.closest("tr").dataset.aid;
     try { const bad = await setPrinted([id], cb.checked); if (bad) throw new Error("Not saved"); render(); } catch (e) { cb.checked = !cb.checked; flash("error", e.message); }
   }));
+  const setVerified = async (ids, on) => {
+    const res = await batch(ids.map((id) => ({ method: "PATCH", url: `${itemsUrl(L.awards)}/${id}/fields`, body: { Verified: on, VerifiedBy: on ? S.meName : "" } })));
+    const bad = batchFailures(res);
+    for (const id of ids) { const a = S.awards.find((x) => x.id === id); if (a) { a.f.Verified = on; a.f.VerifiedBy = on ? S.meName : ""; } }
+    return bad.length;
+  };
+  $$(".cVerified").forEach((cb) => (cb.onchange = async () => {
+    const id = cb.closest("tr").dataset.aid;
+    try { const bad = await setVerified([id], cb.checked); if (bad) throw new Error("Not saved"); render(); } catch (e) { cb.checked = !cb.checked; flash("error", "Could not save — ask ICT to re-run Permissions (step 4) so reps can verify."); }
+  }));
+  const vk = $("#cfVerify"); if (vk) vk.onclick = async () => {
+    const ids = shown.filter((c) => canVerify(c) && !c.a.f.Verified).map((c) => c.a.id);
+    if (!ids.length || !confirm(`Verify ${ids.length} certificate${ids.length > 1 ? "s" : ""}? Verify means: the award is checked and correct.`)) return;
+    vk.disabled = true; vk.textContent = "Saving…";
+    try { const bad = await setVerified(ids, true); render(); flash(bad ? "error" : "ok", bad ? `${bad} could not be saved.` : `${ids.length} verified.`); } catch (e) { flash("error", e.message); }
+  };
   const mk = $("#cfMark"); if (mk) mk.onclick = async () => {
-    const ids = shown.filter((c) => !c.a.f.Printed).map((c) => c.a.id);
+    const ids = printable.filter((c) => !c.a.f.Printed).map((c) => c.a.id);
     if (!ids.length || !confirm(`Mark ${ids.length} certificate${ids.length > 1 ? "s" : ""} as printed?`)) return;
     mk.disabled = true; mk.textContent = "Saving…";
     try { const bad = await setPrinted(ids, true); render(); flash(bad ? "error" : "ok", bad ? `${bad} could not be saved.` : `${ids.length} marked as printed.`); } catch (e) { flash("error", e.message); }
@@ -1356,7 +1394,8 @@ function awardCategoriesFor() {
 }
 // Awards whose name already says "(Midterm)" or "(Finals)" only show in that period.
 const periodTagged = (c) => /\((midterm|finals?)\)\s*$/i.test(c.f.Title || "");
-const wrongPeriod = (c) => periodTagged(c) && /\(midterm\)\s*$/i.test(c.f.Title) !== isMidterm();
+// Catch-up (Setup): with the toggle on, midterm-tagged awards stay visible in the Final period for late entries.
+const wrongPeriod = (c) => !P().awardCatchup && periodTagged(c) && /\(midterm\)\s*$/i.test(c.f.Title) !== isMidterm();
 function awardOptions(cat, selectedId) {
   if (!cat) return `<option value="">Choose a category first</option>`;
   const rank = (c) => (c.f.Season === P().semester ? 0 : !c.f.Season || c.f.Season === "Both" ? 1 : 2);   // this semester's first
@@ -1414,6 +1453,8 @@ function viewAwards(main) {
         <label style="margin-top:8px" id="awMonthWrap" hidden><span>Month</span><select id="awMonth">${MONTHS.map((m) => `<option ${m === (F.month || MONTHS[new Date().getMonth()]) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
         <label style="margin-top:8px"><span>Certificate type</span><select id="awType">${P().certificateTypes.map((t) => `<option ${t === F.type ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
         <label style="margin-top:8px"><span id="awPointsLabel">Service points (optional). A number like 16, or Gold / Silver / Bronze. Leave blank for a certificate.</span><input id="awPoints" maxlength="20" value="${esc(F.points || "")}"></label>
+        <label style="margin-top:8px"><span>One line for the certificate (optional), for example: Project Name: True Frame</span><input id="awDetail" maxlength="120" value="${esc(F.detail || "")}"></label>
+        <label class="small" style="margin-top:8px"><input type="checkbox" id="awNoPrint" ${F.noPrint ? "checked" : ""}> Already prepared — the paper certificate exists (for example DHSS or PTL). It is not printed here, but the award still goes on the report card.</label>
         <label style="margin-top:8px"><span>Date</span><input id="awDate" type="date" value="${esc(F.date || today)}"></label>
         <p style="margin-top:12px"><button class="btn primary" id="awSave" disabled>Save award</button></p>
       </div>
@@ -1423,7 +1464,7 @@ function viewAwards(main) {
     <div class="table-wrap" style="margin-top:8px"><table>
       <thead><tr><th>Student</th><th>ID</th><th>Grade</th><th>Award</th><th>Type</th><th>Points</th><th>Date</th><th>Given by</th><th></th></tr></thead>
       <tbody>${visible.sort((a, b) => (b.f.AwardDate || "").localeCompare(a.f.AwardDate || "")).map((a) => `
-        <tr><td>${esc(a.f.FullName)}</td><td class="small">${esc(a.f.StudentID)}</td><td>${esc(a.f.Grade)}</td><td>${esc(a.f.AwardName)}<div class="small muted">${esc(a.f.Category)}</div></td>
+        <tr><td>${esc(a.f.FullName)}</td><td class="small">${esc(a.f.StudentID)}</td><td>${esc(a.f.Grade)}</td><td>${esc(a.f.AwardName)}${a.f.Detail ? `<div class="small muted">${esc(a.f.Detail)}</div>` : ""}<div class="small muted">${esc(a.f.Category)}${a.f.NoPrint ? " · already prepared" : ""}</div></td>
         <td class="small">${esc(a.f.CertificateType)}</td><td>${esc(a.f.Points || "")}</td><td class="small">${esc((a.f.AwardDate || "").slice(0, 10))}</td>
         <td class="small">${a.by === S.me ? "You" : esc(a.byName || a.f.AwardedBy || "")}</td>
         <td>${a.by === S.me || isAdmin() ? `<button class="btn small danger" data-del="${a.id}">Delete</button>` : ""}</td></tr>`).join("")}
@@ -1446,8 +1487,8 @@ function viewAwards(main) {
     $("#awSave").disabled = !ready;
   };
   const remember = () => Object.assign(S.awForm, { cat: $("#awCat").value, id: $("#awName").value, type: $("#awType").value, points: $("#awPoints").value,
-    date: $("#awDate").value, month: $("#awMonth").value, title: $("#awTitle").value });
-  ["#awType", "#awPoints", "#awDate", "#awMonth", "#awTitle"].forEach((s) => ($(s).oninput = $(s).onchange = () => { remember(); updSel(); }));
+    date: $("#awDate").value, month: $("#awMonth").value, title: $("#awTitle").value, detail: $("#awDetail").value, noPrint: $("#awNoPrint").checked });
+  ["#awType", "#awPoints", "#awDate", "#awMonth", "#awTitle", "#awDetail", "#awNoPrint"].forEach((s) => ($(s).oninput = $(s).onchange = () => { remember(); updSel(); }));
   $("#awGrade").onchange = (e) => { S.awGrade = e.target.value; S.awSel.clear(); render(); };
   const search = $("#awSearch");
   search.oninput = () => { S.awSearch = search.value; const pos = search.selectionStart; render(); const s2 = $("#awSearch"); s2.focus(); s2.setSelectionRange(pos, pos); };
@@ -1488,10 +1529,11 @@ function viewAwards(main) {
     const res = await batch(ids.map((id) => { const s = studentById(id).f; return { method: "POST", url, body: { fields: {
       Title: id, StudentID: id, FullName: s.FullName, CalledName: s.CalledName || "", Grade: s.Grade,
       Category: c.f.Category, AwardName: awardName, CertificateType: ty.value, Points: points,
-      ...term(), AwardDate: date ? date + "T00:00:00Z" : null, AwardedBy: S.meName, Printed: false } } }; }));
+      ...term(), AwardDate: date ? date + "T00:00:00Z" : null, AwardedBy: S.meName,
+      Detail: $("#awDetail").value.replace(/\s+/g, " ").trim(), NoPrint: !!$("#awNoPrint").checked, Printed: false } } }; }));
     const bad = batchFailures(res);
     await loadAwards();
-    S.awSel.clear(); S.awForm.title = ""; S.awForm.points = ""; render();
+    S.awSel.clear(); S.awForm.title = ""; S.awForm.points = ""; S.awForm.detail = ""; S.awForm.noPrint = false; render();
     if (bad.length) flash("error", `${bad.length} award(s) could not be saved: ${bad[0]?.body?.error?.message || ""}`);
     else flash("ok", `Saved "${awardName}" for ${ids.length} student${ids.length > 1 ? "s" : ""}.`);
   };
@@ -1675,14 +1717,14 @@ function listSpecs() {
   const specs = [
     { name: L.students, kind: "read", cols: [T("FullName"), T("CalledName"), T("CertificateName"), T("Grade"), T("Email"), T("Department"), T("Joined"), CH("Status", ["Active", "Withdrawn"]), T("DOB")] },
     { name: L.subjects, kind: "read", cols: [T("Grade"), CH("SubjectType", ["I", "II"]), T("Teacher"), B("PrintsOnCard"), N("SortOrder")] },
-    { name: L.catalogue, kind: "read", cols: [T("Category"), T("CertificateType"), CH("Season", ["Both", "Fall", "Spring"]), T("Criteria", true), B("AskMonth"), B("CustomTitle"), T("GivenBy"), B("Active"), N("SortOrder")] },
+    { name: L.catalogue, kind: "read", cols: [T("Category"), T("CertificateType"), CH("Season", ["Both", "Fall", "Spring"]), CH("Dept", CERT_DEPTS), T("Criteria", true), B("AskMonth"), B("CustomTitle"), T("GivenBy"), B("Active"), N("SortOrder")] },
     { name: L.settings, kind: "read", cols: [T("Json", true)] },
     // Final grades from before the portal, imported once from the Excel sheets. Admin team only (no staff access).
     { name: L.transcriptInfo, kind: "private", cols: [T("StudentID"), T("FullName"), CH("Gender", ["Male", "Female"]), T("GraduationDate"), T("Attendance", true)] },
     { name: L.history, kind: "private", cols: [T("StudentID"), T("FullName"), T("Grade"), T("AcademicYear"), T("Semester"), T("Course"), N("Mark", 0, 100, "one"), N("Credits"), T("Source")] },
     // Document library of small ID photos, <StudentID>.jpg. Staff read; bobaes never have access.
     { name: L.photos, kind: "read", library: true, cols: [] },
-    { name: L.awards, kind: "entry", cols: [T("StudentID"), T("FullName"), T("CalledName"), T("Grade"), T("Category"), T("AwardName"), T("CertificateType"), T("Points"), T("Semester"), T("AcademicYear"), D("AwardDate"), T("AwardedBy"), B("Printed")] },
+    { name: L.awards, kind: "entry", cols: [T("StudentID"), T("FullName"), T("CalledName"), T("Grade"), T("Category"), T("AwardName"), T("CertificateType"), T("Points"), T("Semester"), T("AcademicYear"), D("AwardDate"), T("AwardedBy"), T("Detail"), B("NoPrint"), B("Verified"), T("VerifiedBy"), B("Printed")] },
     { name: L.comments, kind: "entry", cols: [T("StudentID"), T("Grade"), T("Semester"), T("AcademicYear"), T("Period"), T("Comment", true)] },
   ];
   for (const g of P().grades) specs.push({ name: marksListName(g), grade: g, kind: "marks", cols: [
@@ -1805,6 +1847,8 @@ function viewSetup(main) {
         <label class="wide"><span>Leadership (read-only across grades), one email per line. Also add them as Owners of the SharePoint site.</span><textarea id="sLead" rows="3">${esc(p.leadership.join("\n"))}</textarea></label>
         <label class="wide"><span>Admin team: the only people who can generate report cards (the Report cards tab). One email per line; admins are included automatically.</span><textarea id="sReport" rows="3">${esc((p.reportTeam || []).join("\n"))}</textarea></label>
         <label class="wide"><span>Division heads: read-only view of their own grades. One per line, as <code>email = G1 G2 G3</code></span><textarea id="sHeads" rows="2">${esc(Object.entries(p.divisionHeads || {}).map(([e, gs]) => `${e} = ${gs.join(" ")}`).join("\n"))}</textarea></label>
+        <label class="wide"><span>Certificate reps: check (verify) and print their department's certificates. One per line, as <code>email = Department</code> (${CERT_DEPTS.slice(0, 6).join(", ")}, School). After saving, re-run Permissions (step 4).</span><textarea id="sReps" rows="2">${esc(Object.entries(p.certificateReps || {}).map(([e, d]) => `${e} = ${d}`).join("\n"))}</textarea></label>
+        <label class="wide"><input type="checkbox" id="sCatchup" ${p.awardCatchup ? "checked" : ""}> Catch-up: show "(Midterm)" awards during the Final period, so advisors can finish late midterm entries.</label>
       </div>
       <h3 style="margin-top:14px">Class advisors</h3>
       <div class="table-wrap"><table><thead><tr><th>Grade</th><th>Advisor (prints on the card)</th><th>Co-advisor</th><th>School emails of advisor and co-advisor, comma-separated</th></tr></thead><tbody>
@@ -1975,8 +2019,13 @@ function viewSetup(main) {
       const [e, gs] = line.split("="); const email = lc(e); if (!email.includes("@")) continue;
       divisionHeads[email] = String(gs || "").split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter((x) => P().grades.includes(x));
     }
+    const certificateReps = {};
+    for (const line of $("#sReps").value.split("\n")) {
+      const [e, d] = line.split("="); const email = lc(e), dept = String(d || "").trim();
+      if (email.includes("@") && dept) certificateReps[email] = dept;
+    }
     const json = { academicYear: $("#sYear").value.trim(), semester: $("#sSem").value, period: $("#sPeriod").value, admins: lines("#sAdmins"), leadership: lines("#sLead"),
-      reportTeam: lines("#sReport"), divisionHeads, advisors };
+      reportTeam: lines("#sReport"), divisionHeads, certificateReps, awardCatchup: $("#sCatchup").checked, advisors };
     if (!json.admins.includes(S.me) && !confirm("You are removing yourself from the admins. Continue?")) return;
     try {
       if (S.settingsItem) await graph("PATCH", `${itemsUrl(L.settings)}/${S.settingsItem.id}/fields`, { Json: JSON.stringify(json, null, 1) });
@@ -2145,12 +2194,13 @@ function bindYearTools() {
     const q = lc($("#mcFind").value);
     const list = all.filter((c) => (!S.mcCat || c.f.Category === S.mcCat) && (!q || lc(c.f.Title).includes(q)));
     $("#mgAwards").innerHTML = `
-      <div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>Award</th><th>Category</th><th>Certificate type</th><th>Season</th><th class="center">Advisors only</th><th class="center">Shown</th></tr></thead><tbody>
+      <div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>Award</th><th>Category</th><th>Certificate type</th><th>Season</th><th>Department</th><th class="center">Advisors only</th><th class="center">Shown</th></tr></thead><tbody>
         ${list.map((c) => `<tr><td>${esc(c.f.Title)}</td><td class="small">${esc(c.f.Category)}</td><td class="small">${esc(c.f.CertificateType || "")}</td>
           <td><select data-season="${c.id}" style="width:100px">${["Both", "Fall", "Spring"].map((s) => `<option ${(c.f.Season || "Both") === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
+          <td><select data-dept="${c.id}" style="width:110px">${CERT_DEPTS.map((d) => `<option ${(c.f.Dept || "School") === d ? "selected" : ""}>${d}</option>`).join("")}</select></td>
           <td class="center"><input type="checkbox" data-advonly="${c.id}" ${advisorOnly(c) ? "checked" : ""}></td>
           <td class="center"><input type="checkbox" data-active="${c.id}" ${c.f.Active !== false ? "checked" : ""}></td></tr>`).join("")
-          || `<tr><td colspan="6" class="muted">Nothing matches.</td></tr>`}
+          || `<tr><td colspan="7" class="muted">Nothing matches.</td></tr>`}
       </tbody></table></div>
       <div class="grid" style="align-items:end">
         <label><span>Category (pick or type a new one)</span><input id="naCat" list="naCats" value="${esc(S.mcCat || "")}"><datalist id="naCats">${cats.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></label>
@@ -2166,6 +2216,7 @@ function bindYearTools() {
     $$("[data-active]").forEach((c) => (c.onchange = () => patch(c.dataset.active, { Active: c.checked }, () => (c.checked = !c.checked))));
     $$("[data-advonly]").forEach((c) => (c.onchange = () => patch(c.dataset.advonly, { GivenBy: c.checked ? "Advisors" : "" }, () => (c.checked = !c.checked))));
     $$("[data-season]").forEach((s) => { const was = s.value; s.onchange = () => patch(s.dataset.season, { Season: s.value }, () => (s.value = was)); });
+    $$("[data-dept]").forEach((s) => { const was = s.value; s.onchange = () => patch(s.dataset.dept, { Dept: s.value }, () => (s.value = was)); });
     $("#naAdd").onclick = async () => {
       const cat = $("#naCat").value.replace(/\s+/g, " ").trim(), name = $("#naName").value.replace(/\s+/g, " ").trim();
       if (!cat || !name) return flash("warn", "Give the award a category and a name.");
@@ -2196,7 +2247,8 @@ async function applyPermissions(specs, staffEmails, out) {
   const heads = Object.entries(P().divisionHeads || {}).map(([e, gs]) => [lc(e), gs]);
   const librarians = (P().librarians || []).map(lc);
   const deptHeads = Object.entries(P().departmentHeads || {}).map(([e, d]) => [lc(e), d.grades || []]);
-  const everyone = [...new Set([...staffEmails, ...P().grades.flatMap(advisorEmails), ...reportTeam, ...heads.map(([e]) => e), ...deptHeads.map(([e]) => e), ...librarians])];
+  const certReps = Object.keys(P().certificateReps || {}).map(lc);
+  const everyone = [...new Set([...staffEmails, ...P().grades.flatMap(advisorEmails), ...reportTeam, ...heads.map(([e]) => e), ...deptHeads.map(([e]) => e), ...librarians, ...certReps])];
   const userIds = {};
   const userId = async (e) => (userIds[e] = userIds[e] || (await sp("POST", "web/ensureuser", { logonName: claims(e) })).Id);
   for (const e of everyone) {
@@ -2231,8 +2283,8 @@ async function applyPermissions(specs, staffEmails, out) {
       for (const e of approvers) await sp("POST", `${base}/roleassignments/addroleassignment(principalid=${await userId(e)},roledefid=${role(3)})`);
       if (approvers.length) extra += ` · Principal and division heads (${approvers.length}): Contribute (go-ahead)`;
     }
-    if (s.name === L.awards) {   // division heads review every award in their grades; the librarian ticks certificates as printed
-      const more = [...new Set([...heads.map(([e]) => e), ...librarians])].filter((e) => !reportTeam.includes(e));
+    if (s.name === L.awards) {   // division heads review every award in their grades; the librarian ticks certificates as printed; reps verify their department
+      const more = [...new Set([...heads.map(([e]) => e), ...librarians, ...certReps])].filter((e) => !reportTeam.includes(e));
       await design(more); if (more.length) extra += ` · Division heads and librarian (${more.length}): Design`;
     }
     if (s.kind !== "read") {   // Admin team reads every grade's marks, comments and awards to make report cards
