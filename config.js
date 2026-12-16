@@ -113,10 +113,12 @@ window.APP_CONFIG = {
   awardCategoryGivers: {
     "PTL Awards": [
       "asumeg-ang@zhongshischool.org",   // Arsenio Sumeg-ang, Principal
-      "rrussell@zhongshischool.org",     // Roger Russell
-      "babuan@zhongshischool.org",       // Beverly Abuan
+      "randy@zhongshischool.org",        // Randy Wang, Chinese department head
     ],
   },
+  // Categories that get the optional "one line for the certificate" box (for example a project name).
+  // Matched by words inside the category name, not case-sensitive. Science Fair, Podcast, UNESCO Fair.
+  detailLineCategories: ["science fair", "podcast", "unesco"],
   // Printed certificates (Certificates tab → Print certificates), in the library's Canva house style:
   //   This · CERTIFICATE of <type> · <intro> · NAME · <lead> · AWARD · -LEVEL- · <after> · Semester, School Year · Conferred …
   // Templates are matched by award name first, then category, then "default". The level comes from the award name,
@@ -355,6 +357,51 @@ window.APP_CONFIG = {
     if (container && container.parentElement) container.parentElement.after(box);
   }
   function scan() { addHint(); addTable(); }
+  function init() {
+    scan();
+    new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
+
+// ── Award form wording + detail-line filter (16 Dec 2026) ─────────────────────
+// Runtime patch so the 200 KB app.js does not have to be replaced just to change
+// two labels. Stands down automatically when app.js has id="awDetailWrap".
+(function () {
+  var TEXT = "Already prepared — tick this if you have already printed the certificate for this award yourself (your own design). It is not printed here, but the award still goes on the report card.";
+  function allowed() {
+    var cat = document.getElementById("awCat");
+    var words = window.APP_CONFIG.detailLineCategories || [];
+    var value = cat ? cat.value.toLowerCase() : "";
+    return words.some(function (w) { return value.indexOf(String(w).toLowerCase()) !== -1; });
+  }
+  function update() {
+    var np = document.getElementById("awNoPrint");
+    if (np) {
+      var label = np.closest("label");
+      if (label && label.textContent.indexOf(TEXT) === -1) {
+        while (label.lastChild && label.lastChild !== np) label.removeChild(label.lastChild);
+        label.appendChild(document.createTextNode(" " + TEXT));
+      }
+    }
+    var detail = document.getElementById("awDetail");
+    if (!detail) return;
+    var wrap = detail.closest("label");
+    if (wrap) wrap.hidden = !allowed();
+    if (!allowed()) detail.value = "";
+  }
+  function scan() {
+    update();
+    var save = document.getElementById("awSave");
+    if (save && !save.dataset.detailGuard) {
+      save.dataset.detailGuard = "1";
+      save.addEventListener("click", function () {
+        var detail = document.getElementById("awDetail");
+        if (detail && !allowed()) detail.value = "";
+      }, true);
+    }
+  }
   function init() {
     scan();
     new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
