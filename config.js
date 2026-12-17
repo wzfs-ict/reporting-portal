@@ -39,6 +39,24 @@ window.APP_CONFIG = {
     sitePath: "/sites/WZFSPDE",
     studentGroup: "PDE Students",
     advisorEntryGrades: ["G1", "G2", "G3", "G4", "G5"],   // advisors enter goals for these grades; the rest enter their own
+    // Green Card Award tiers (cumulative green cards per semester).
+    greenTiers: [
+      { min: 25, tier: "Bronze", award: "Green Card Award (Bronze)" },
+      { min: 50, tier: "Silver", award: "Green Card Award (Silver)" },
+      { min: 75, tier: "Gold", award: "Green Card Award (Gold)" },
+      { min: 150, tier: "Platinum", award: "Green Card Award (Platinum)" },
+    ],
+    // Yellow Card → English Token % mapping (editable once management finalises exact policy).
+    // Starts at 100% and deducts `deductPerYellow`% per yellow card; tiers match the certificate criteria
+    // (Gold = 100%, Silver > 98%, Bronze > 95%).
+    tokenRules: {
+      deductPerYellow: 1.5,
+      tiers: [
+        { min: 100, tier: "Gold", award: "English Token Award (Gold)" },
+        { min: 98.01, tier: "Silver", award: "English Token Award (Silver)" },
+        { min: 95.01, tier: "Bronze", award: "English Token Award (Bronze)" },
+      ],
+    },
   },
 
   // ── Term ─────────────────────────────────────────────────
@@ -409,3 +427,4 @@ window.APP_CONFIG = {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
 })();
+

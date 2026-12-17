@@ -6,3 +6,5 @@ node_modules/
 .aider*
 .env
 *.patch
+public/assets/aistudio/
+.aistudio/
