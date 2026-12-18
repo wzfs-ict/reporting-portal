@@ -345,7 +345,15 @@
   .tr-preview-scroll { overflow-x: auto; padding: 10px 0 24px; }
   .tr-actions-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .tr-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
-  @media (max-width: 900px) { .tr-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tr-split { grid-template-columns: 1fr; } }
+  .tr-guide-picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .tr-guide-pick { text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); cursor: pointer; font: inherit; transition: border-color 140ms ease, background-color 140ms ease; }
+  .tr-guide-pick:hover { border-color: var(--accent); }
+  .tr-guide-pick[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .tr-guide-pick b { display: block; font-size: 13.5px; margin-bottom: 3px; }
+  .tr-guide-pick span { display: block; font-size: 12px; color: var(--muted); line-height: 1.35; }
+  .tr-guide-steps { margin: 8px 0 0; padding-left: 20px; }
+  .tr-guide-steps li { margin: 7px 0; line-height: 1.5; }
+  @media (max-width: 900px) { .tr-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tr-split, .tr-guide-picks { grid-template-columns: 1fr; } }
   .ptc-key { display: flex; gap: 12px; font-size: calc(9.5px * var(--ptc-scale, 1)); color: #5d6675; margin: calc(5px * var(--ptc-scale, 1)) 0 calc(2px * var(--ptc-scale, 1)); }
   .ptc-key span { display: flex; align-items: center; gap: 4px; } .ptc-key i { width: 14px; }
   .ptc-q { font-size: calc(11.5px * var(--ptc-scale, 1)); } .ptc-q.concern b { color: #b3261e; }
@@ -391,7 +399,7 @@
 
 <script src="config.js"></script>
 <script src="app.js"></script>
-<script src="transcript.js"></script>
+<!-- transcript.js (~90 KB) is loaded on demand by app.js only when opening the Transcripts tab. -->
 <script src="pde.js"></script>
 <script>
 // PTC print fit — same idea as the Report Card app's page scaling: when a sheet's

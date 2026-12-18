@@ -38,6 +38,7 @@ const TR = {
   dateIssued: "",
   pendingOv: new Map(),   // sid -> { "grade|course": credit } unsaved override previews
   resetArmed: false,
+  guideTopic: "missing_year",
 };
 
 // ── Effective settings & Ryan's Credit Engine ────────────────
@@ -384,6 +385,10 @@ async function ensureTranscriptData(force = false) {
 // ── Main View Router ─────────────────────────────────────────
 function viewTranscriptStudio(main) {
   if (!canTranscript()) return (main.innerHTML = `<p class="muted">Not available.</p>`);
+  if (S.trOpenGuide) {
+    TR.subTab = "guide";
+    S.trOpenGuide = false;
+  }
   const grades = trHsGrades();
   if (!TR.grade || !grades.includes(TR.grade)) {
     TR.grade = grades.includes("G12") ? "G12" : grades[0] || "";
@@ -406,6 +411,7 @@ function viewTranscriptStudio(main) {
               ["student", "Student & Past Marks"],
               ["import", "Bulk Import"],
               ["settings", "Settings"],
+              ["guide", "How-to Guide"],
             ].map(([k, lbl]) => `<button type="button" role="tab" data-trtab="${k}" aria-selected="${TR.subTab === k}">${lbl}</button>`).join("")}
           </div>
           <button type="button" class="btn" id="trRefresh" ${TR.loading ? "disabled" : ""}>Refresh</button>
@@ -414,7 +420,7 @@ function viewTranscriptStudio(main) {
       <div id="flash"></div>
       ${missingLists ? notice("warn", "The <b>Transcript Info</b> and <b>Transcript History</b> lists don't exist yet. Ask ICT to run <b>Setup → step 1 (Check lists)</b> and <b>step 4 (Apply permissions)</b>.") : ""}
     </div>
-    <div id="trBody">${TR.loaded ? "" : `<p class="muted no-print">Loading Grade 9–12 marks and transcript history…</p>`}</div>`;
+    <div id="trBody">${TR.loaded || TR.subTab === "guide" ? "" : `<p class="muted no-print">Loading Grade 9–12 marks and transcript history…</p>`}</div>`;
 
   $$("[data-trtab]", main).forEach((b) => {
     b.onclick = () => {
@@ -436,9 +442,13 @@ function viewTranscriptStudio(main) {
     else if (TR.subTab === "student") renderTrStudent(body, main);
     else if (TR.subTab === "import") renderTrImport(body, main);
     else if (TR.subTab === "settings") renderTrSettings(body, main);
+    else if (TR.subTab === "guide") renderTrGuide(body, main);
   };
 
-  if (TR.loaded) {
+  if (TR.subTab === "guide") {
+    paintBody();
+    if (!TR.loaded && !TR.loading) ensureTranscriptData().catch(() => {});
+  } else if (TR.loaded) {
     paintBody();
   } else {
     ensureTranscriptData().then(() => {
@@ -1824,3 +1834,193 @@ function renderTrSettings(body, main) {
 
   paint();
 }
+
+// ── Sub-tab 5: Interactive Transcript How-to Guide ───────────
+const TR_GUIDE_TOPICS = [
+  {
+    id: "missing_year",
+    label: "G9, G10, or G11 is missing (1 student)",
+    short: "Enter or paste past marks for one student",
+    title: "If G9, G10, or G11 is missing for a single student",
+    tip: "Use this when you have a student's older paper or Excel report card from before Fall 2026.",
+    steps: [
+      "Open <b>Readiness</b> and pick the student's current grade (G12, G11, or G10). Any missing year is highlighted in red as <b>Missing</b>.",
+      "Click <b>Edit G9</b> (or G10 / G11) on that student's row. It opens <b>Student &amp; Past Marks</b> straight to that missing grade.",
+      "Check the <b>Academic year</b> box (auto-suggested, e.g. 2024-25), then either click <b>+ Add course</b> to type rows or click <b>Paste from Excel</b> (columns: <code>Course [Tab] S1 [Tab] S2</code>).",
+      "Click <b>Save Grade X</b>. The student's GPA and A4 transcript preview update right away.",
+    ],
+    actions: [
+      { label: "Open Readiness →", tab: "readiness", primary: true },
+      { label: "Open Student & Past Marks →", tab: "student" },
+    ],
+  },
+  {
+    id: "bulk_upload",
+    label: "Bulk upload a whole grade",
+    short: "Import an Excel / CSV sheet for many students at once",
+    title: "If you want to upload past marks for many students at once",
+    tip: "Best for importing a full class of G9–G11 marks from previous school years in one go.",
+    steps: [
+      "Open <b>Bulk Import</b>.",
+      "Click <b>Download Blank Template (.xlsx)</b> if you need the column format: <code>StudentID, Grade, AcademicYear, Semester, Course, Mark</code> (plus optional <code>Credits</code>).",
+      "Drop your completed <b>.xlsx / .csv</b> file into the upload box — or switch to <b>Paste from Excel</b> to paste directly from a spreadsheet.",
+      "Check the preview summary (green = new rows, amber = updates to existing rows, red = StudentID or mark errors to fix), then click <b>Import into SharePoint</b>.",
+    ],
+    actions: [
+      { label: "Open Bulk Import →", tab: "import", primary: true },
+      { label: "Check Readiness afterward →", tab: "readiness" },
+    ],
+  },
+  {
+    id: "credits",
+    label: "Art / Music Major or \"no credit\" warning",
+    short: "Override 0.25 → 1 credit or add a custom course rule",
+    title: "If a course shows a \"no credit\" warning or needs 1 credit (Major)",
+    tip: "Credits auto-fill from Ryan Park's table: A Level / AS = 2, AS Global Perspectives / IGCSE / Academic English / Chinese = 1, PE = 0.5, Art / Music / Electives / PSME / Careers = 0.25.",
+    steps: [
+      "<b>For one student (e.g. Art Major or Music Major = 1 credit):</b> Open <b>Student &amp; Past Marks</b>, scroll to <b>Course credits &amp; overrides</b>, change that course from <code>Auto (0.25)</code> to <code>1 (Major)</code>, and click <b>Save details &amp; overrides</b>.",
+      "<b>For a new school-wide course (e.g. AP or transfer subject):</b> Open <b>Settings → 3 · Credit Point Criteria → + Add custom rule</b>, enter the course keyword and credit value, and click <b>Save Transcript Settings</b>.",
+      "Once every course has a credit value, the red warning clears and <b>Print A4 Transcript</b> unlocks automatically.",
+    ],
+    actions: [
+      { label: "Open Student & Past Marks →", tab: "student", primary: true },
+      { label: "Open Settings (Custom Rules) →", tab: "settings" },
+    ],
+  },
+  {
+    id: "fall2026",
+    label: "Current year marks not showing yet?",
+    short: "Why Midterm doesn't count & how Fall 2026+ auto-syncs",
+    title: "How Fall 2026 onward works (and why Midterm doesn't appear)",
+    tip: "From Fall 2026 onward, every G9–G12 Final mark entered by teachers is stored permanently in SharePoint — you never need to re-upload them.",
+    steps: [
+      "<b>Midterm vs Final:</b> Official transcripts only include <b>Final</b> semester marks, never Midterm. During Midterm, the current grade stays blank until teachers enter Final marks.",
+      "<b>Just entered by a teacher?</b> Click <b>Refresh</b> at the top right of Transcripts to pull the latest Final marks from SharePoint immediately.",
+      "<b>Future years are automatic:</b> Because Fall 2026, Spring 2027, and every semester after are saved permanently in SharePoint, each student's transcript builds itself year by year from G9 to G12.",
+    ],
+    actions: [
+      { label: "Refresh SharePoint marks now", refresh: true, primary: true },
+      { label: "Open Readiness →", tab: "readiness" },
+    ],
+  },
+  {
+    id: "print_a4",
+    label: "Finish details & print A4 transcript",
+    short: "Set Gender, Grad date, Date issued, Attendance & signatory",
+    title: "Before printing an official A4 transcript",
+    tip: "Details and signatory settings save in SharePoint so everyone on the Transcripts team sees the same official output.",
+    steps: [
+      "Open <b>Readiness</b> and click <b>Transcript</b> on the student (or pick them in <b>Student &amp; Past Marks</b>).",
+      "Fill in <b>Gender</b>, <b>Graduation date</b>, <b>Date issued</b> (calendar picker), and yearly <b>Attendance</b>, then click <b>Save details &amp; overrides</b>.",
+      "Need to change the Registrar name, title, signature image, or Linear vs Banded 4.0 GPA scale? Update them once under <b>Settings</b>.",
+      "Click <b>Print A4 Transcript</b> (print on A4 paper or Save as PDF), then add the physical school seal and WASC stamp.",
+    ],
+    actions: [
+      { label: "Open Student & Past Marks →", tab: "student", primary: true },
+      { label: "Open Settings →", tab: "settings" },
+    ],
+  },
+  {
+    id: "excel_export",
+    label: "Export to Excel (.xlsx)",
+    short: "Download a full grade checklist or a single student sheet",
+    title: "Exporting transcript summaries to Excel",
+    tip: "Great for sharing readiness status with leadership or archiving GPA checks.",
+    steps: [
+      "<b>Whole grade readiness table:</b> Go to <b>Readiness</b>, pick <b>G12 / G11 / G10</b>, and click <b>Export G12 (.xlsx)</b>.",
+      "<b>One student's full transcript data:</b> Go to <b>Student &amp; Past Marks</b>, pick the student, and click <b>Export Student (.xlsx)</b>.",
+    ],
+    actions: [
+      { label: "Open Readiness →", tab: "readiness", primary: true },
+      { label: "Open Student & Past Marks →", tab: "student" },
+    ],
+  },
+];
+
+function renderTrGuide(body, main) {
+  const active = TR_GUIDE_TOPICS.find((t) => t.id === TR.guideTopic) || TR_GUIDE_TOPICS[0];
+
+  body.innerHTML = `
+    <div class="card no-print">
+      <h3 style="margin-top:0">How marks get onto a Transcript (The Simple Rule)</h3>
+      <div class="tr-split">
+        <div class="notice ok" style="margin:0">
+          <b>From Fall 2026 onward → Automatic (SharePoint)</b><br>
+          All Grade 9–12 <b>Final</b> marks entered by teachers in <i>My classes</i> are saved permanently in SharePoint and flow into transcripts on their own. <b>No Excel upload needed</b> for Fall 2026 or any future semester. <i>(Midterm marks do not appear on transcripts.)</i>
+        </div>
+        <div class="notice info" style="margin:0">
+          <b>Before Fall 2026 (past years G9–G11) → Upload once</b><br>
+          Marks earned before this portal existed are entered once into <b>Transcript History</b> — either one student at a time (<b>Student &amp; Past Marks</b>) or a whole grade at once (<b>Bulk Import</b>). Once saved, they merge permanently with live SharePoint marks.
+        </div>
+      </div>
+    </div>
+
+    <div class="card no-print">
+      <h3 style="margin:0 0 4px">What do you need to do?</h3>
+      <p class="small muted" style="margin:0 0 12px">Click any situation below for the exact steps and a direct button to the right screen.</p>
+      <div class="tr-guide-picks" role="group" aria-label="Transcript how-to scenarios">
+        ${TR_GUIDE_TOPICS.map((t) => `
+          <button type="button" class="tr-guide-pick" data-gt="${t.id}" aria-pressed="${t.id === active.id}">
+            <b>${esc(t.label)}</b>
+            <span>${esc(t.short)}</span>
+          </button>`).join("")}
+      </div>
+
+      <div style="padding:14px 16px; border-radius:10px; border:1px solid var(--border); background:var(--surface-2)">
+        <h3 style="margin:0 0 4px">${esc(active.title)}</h3>
+        <p class="small muted" style="margin:0 0 8px">${esc(active.tip)}</p>
+        <ol class="tr-guide-steps small">
+          ${active.steps.map((s) => `<li>${s}</li>`).join("")}
+        </ol>
+        <div class="tr-actions-bar" style="margin-top:12px">
+          ${active.actions.map((a) => `<button type="button" class="btn ${a.primary ? "primary" : ""}" ${a.tab ? `data-go-tr="${a.tab}"` : `data-go-refresh="1"`}>${esc(a.label)}</button>`).join("")}
+        </div>
+      </div>
+    </div>
+
+    <div class="card no-print">
+      <h3 style="margin:0 0 10px">Quick Map of the 4 Workspace Tabs</h3>
+      <div class="tr-kpi-grid" style="margin-bottom:0">
+        <button type="button" class="tr-guide-pick" data-go-tr="readiness">
+          <b>1 · Readiness</b>
+          <span>Check G10–G12 status at a glance — see missing prior years, missing Gender/Grad date, GPA, and export a grade Excel checklist.</span>
+        </button>
+        <button type="button" class="tr-guide-pick" data-go-tr="student">
+          <b>2 · Student &amp; Past Marks</b>
+          <span>Add or paste 1 student's past marks, override Art/Music Major credits, edit Attendance/Date issued, and print A4.</span>
+        </button>
+        <button type="button" class="tr-guide-pick" data-go-tr="import">
+          <b>3 · Bulk Import</b>
+          <span>Download the Excel template and upload or paste pre-2026 marks for a whole grade in one batch.</span>
+        </button>
+        <button type="button" class="tr-guide-pick" data-go-tr="settings">
+          <b>4 · Settings</b>
+          <span>Change the official signatory name/signature, switch Linear vs Banded 4.0 GPA scale, and add custom credit rules.</span>
+        </button>
+      </div>
+      <p class="small muted" style="margin:12px 0 0"><b>Access &amp; safety:</b> Only Admins, Admin team, and Transcripts team (set in <i>Setup → step 3</i>) can view or edit transcripts. Editing past marks never modifies teachers' live SharePoint mark lists.</p>
+    </div>`;
+
+  $$("[data-gt]", body).forEach((btn) => {
+    btn.onclick = () => {
+      TR.guideTopic = btn.dataset.gt;
+      renderTrGuide(body, main);
+    };
+  });
+  $$("[data-go-tr]", body).forEach((btn) => {
+    btn.onclick = () => {
+      TR.subTab = btn.dataset.goTr;
+      viewTranscriptStudio(main);
+    };
+  });
+  $$("[data-go-refresh]", body).forEach((btn) => {
+    btn.onclick = () => {
+      TR.loaded = false;
+      TR.editKey = "";
+      TR.editDirty = false;
+      TR.subTab = "readiness";
+      viewTranscriptStudio(main);
+    };
+  });
+}
+
