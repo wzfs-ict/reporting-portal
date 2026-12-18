@@ -283,16 +283,37 @@ window.APP_CONFIG = {
     address: "42 East Jiangsu Road, New Industrial District, Weihai, Shandong, China 264211",
     contact: "TEL: +86-631-599-6381      E-MAIL: wzfs@zhongshischool.org",
     web: "www.zhongshischool.org",
-    registrar: { name: "Ryan Park", title: "Registrar", sig: "cert/sig-registrar.png" },
+    registrar: { name: "Ryan Park", title: "Registrar", sig: "cert/sig-registrar.png", showSig: true },
+    gpaMode: "linear",
     footer: ["Transcript not valid without school seal", "Fully Accredited by the Accrediting Commission for Schools, Western Association of Schools and Colleges"],
-    // Credit by course name, first match wins. A course that matches none is flagged and holds back that year's GPA.
-    // Taken from the sample transcript: to be confirmed with the Registrar.
-    credits: [["^elective", 0.25], ["^(as|a2) ", 2], ["^igcse", 1], ["^academic english", 1], ["chinese|hsk", 1],
-      ["^(pe|p\\.e\\.)$|physical education", 0.5], ["^(pshe|wellbeing|well-being|art|careers?)\\b", 0.25]],
+    // Credit by course name, first match wins (Ryan Park's "Criteria for Credit Point").
+    // AS Global Perspectives (1) comes before general AS / A Level (2). Art & Music default to 0.25 unless overridden to 1 (major) or prefixed IGCSE/AS/A2.
+    credits: [
+      ["^elective", 0.25],
+      ["^as\\s+global\\s+perspectives", 1],
+      ["^(as|a2|a[- ]?level)\\b", 2],
+      ["^(igcse|ig)\\b", 1],
+      ["^academic\\s+english", 1],
+      ["chinese|hsk", 1],
+      ["^(pe\\b|p\\.e\\.(?:\\s|$))|physical\\s+education", 0.5],
+      ["^(psme|pshe|wellbeing|well-being|careers?)\\b", 0.25],
+      ["^(art|music)\\b", 0.25],
+    ],
     names: { "PE": "PE (Physical Education)", "P.E.": "PE (Physical Education)" },
-    scale: [["95-100", "A*", "A*", "Outstanding"], ["90-94", "A", "A", "Excellent"], ["85-89", "B", "B", "Very Good"], ["80-84", "B", "C", "Good"],
-      ["75-79", "C", "D", "Average"], ["70-74", "C", "E", "Below Average"], ["60-69", "D", "U", "Below Average"], ["50-59", "E", "U", "Well Below Average"],
-      ["40-49", "F", "U", ""], ["30-39", "G", "U", ""], ["Below 30", "U", "U", ""]],
+    // Columns: [Score range, IGCSE Equivalent, A Level Equivalent, Comment, Banded 4.0 GPA (used only if GPA mode = Banded)]
+    scale: [
+      ["95-100", "A*", "A*", "Outstanding", "4.0"],
+      ["90-94", "A", "A", "Excellent", "3.8"],
+      ["85-89", "B", "B", "Very Good", "3.5"],
+      ["80-84", "B", "C", "Good", "3.2"],
+      ["75-79", "C", "D", "Average", "2.9"],
+      ["70-74", "C", "E", "Below Average", "2.6"],
+      ["60-69", "D", "U", "Below Average", "2.2"],
+      ["50-59", "E", "U", "Well Below Average", "1.5"],
+      ["40-49", "F", "U", "", "1.0"],
+      ["30-39", "G", "U", "", "0.5"],
+      ["Below 30", "U", "U", "", "0.0"],
+    ],
   },
   // Scores are rounded to this many decimals when saved and shown (0 = whole numbers; 84.5 → 85).
   scoreDecimals: 0,

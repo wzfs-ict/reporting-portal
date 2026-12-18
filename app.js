@@ -15,10 +15,10 @@ const redirectUri = location.origin + location.pathname.replace(/index\.html$/, 
 const S = {
   me: "", meName: "", siteId: "", siteUrl: "", lists: {},
   students: [], subjects: [], catalogue: [], settingsItem: null, settings: {},
-  marks: {}, comments: [], awards: [],
+  marks: {}, midMarks: {}, comments: [], midComments: [], awards: [],
   carry: null, carryFor: "", carryDone: new Set(), carryShown: [],   // carry-over classes from the previous period (My classes)
   tab: "classes", cls: null, back: "classes",
-  advGrade: "", ptcStudent: "", awGrade: "", awForm: {}, awSel: new Set(), awSearch: "", awAll: false,
+  advGrade: "", advPeriod: "", advMidOpen: "", ptcStudent: "", awGrade: "", awForm: {}, awSel: new Set(), awSearch: "", awAll: false,
   flowTab: "report", flowPeriod: "", flowStep: "",
   loadErr: null,
 };
@@ -98,6 +98,7 @@ async function signInWithMsal() {
   }
 }
 async function signOutWithMsal() {
+  if (typeof TR === "object" && TR) { TR.loaded = false; TR.loading = null; TR.pendingOv?.clear(); }
   if (!inIframe) return pca.logoutRedirect({ account });
   try { await pca.logoutPopup({ account }); } catch (_) {}
   account = null; S.me = ""; S.realMe = ""; S.viewAs = ""; S.loadErr = null;
@@ -235,11 +236,17 @@ async function loadAll(forceFresh = false) {
 }
 async function loadMarks(grade) {
   const grades = grade ? [grade] : P().grades;
-  await Promise.all(grades.map(async (g) => { S.marks[g] = (await readList(marksListName(g))).filter((x) => inPeriod(x.f)).map((x) => ({ ...x, f: { ...x.f, Score: roundScore(x.f.Score) }, list: g })); }));
+  await Promise.all(grades.map(async (g) => {
+    const raw = await readList(marksListName(g));
+    const mapRow = (x) => ({ ...x, f: { ...x.f, Score: roundScore(x.f.Score) }, list: g });
+    S.marks[g] = raw.filter((x) => inPeriod(x.f)).map(mapRow);
+    S.midMarks[g] = raw.filter((x) => inTerm(x.f) && (x.f.Period || "Final") === "Midterm").map(mapRow);
+  }));
 }
 // A mark row lives in the bobae's own grade list (r.list), so it reaches their report card and advisor.
 // ClassGrade is the grade of the class they sit in, e.g. a G11 bobae in a G10 class. Blank = same as the list.
 const allMarks = () => Object.values(S.marks).flat();
+const allMidMarks = () => Object.values(S.midMarks || {}).flat();
 const roundScore = (v) => { if (blank(v)) return v; const k = 10 ** (P().scoreDecimals ?? 0); return Math.round(Number(v) * k) / k; };
 const classGradeOf = (r) => r.f.ClassGrade || r.list;
 // Carry-over: the teacher's own rows from the source period. Teachers can only read and edit
@@ -272,7 +279,11 @@ function photo(id, size = 36) {
   return url ? `<img class="ph" src="${esc(url)}" width="${size}" height="${h}" loading="lazy" alt="">`
     : `<span class="ph ph-none" data-photo-id="${esc(id)}" data-photo-size="${size}" style="width:${size}px;height:${h}px;font-size:${Math.round(size / 2.4)}px">${esc(((st && (st.CalledName || st.FullName)) || "?").slice(0, 1))}</span>`;
 }
-async function loadComments() { S.comments = (await readList(L.comments)).filter((x) => inPeriod(x.f)); }
+async function loadComments() {
+  const raw = await readList(L.comments);
+  S.comments = raw.filter((x) => inPeriod(x.f));
+  S.midComments = raw.filter((x) => inTerm(x.f) && (x.f.Period || "Final") === "Midterm");
+}
 async function loadAwards() { S.awards = (await readList(L.awards)).filter((x) => inTerm(x.f)); }
 const rosterFor = (g) => S.students.filter((s) => s.f.Grade === g && s.f.Status !== "Withdrawn");
 const studentById = (id) => S.students.find((s) => s.f.Title === id);
@@ -295,6 +306,7 @@ const canAdvise = (g) => isAdmin() || isPrincipal() || advisorGrades().includes(
 // Admin team: the only people who generate report cards (Export).
 const isReportTeam = () => isAdmin() || (P().reportTeam || []).map(lc).includes(S.me);
 const canTranscript = () => isReportTeam() || (P().transcriptTeam || []).map(lc).includes(S.me);
+const isAwardsOnly = () => (P().awardsOnly || []).map(lc).includes(S.me);
 // Division heads (e.g. Head of Primary) see their own grades read-only.
 const headGrades = () => (P().divisionHeads || {})[S.me] || [];
 // Department heads (config departmentHeads): read-only view of their subject across the upper school.
@@ -332,6 +344,13 @@ function tabsFor() {
   // Leadership who don't teach (Chairman, Vice President): a read-only school dashboard, no advisor tools.
   if (isLeader() && !teaches && !isPrincipal() && !isReportTeam() && !headGrades().length) return [["review", "Dashboard"], ["pde", "PDE"], ["help", "Help"]];
   if (isReportTeam() && !teaches) return [["export", "Report cards"], ["transcript", "Transcripts"], ["certs", "Certificates"], ...(viewGrades().length ? [["advisor", "Advisor view"]] : []), ["help", "Help"]];
+  if (isAwardsOnly() && !isAdmin() && !advisorGrades().length && !isReportTeam() && !isLeader() && !headGrades().length && !deptCfg()) {
+    const awTabs = [["awards", "Awards"]];
+    if (isLibrarian() || certRep()) awTabs.push(["certs", "Certificates"]);
+    if (canTranscript()) awTabs.push(["transcript", "Transcripts"]);
+    awTabs.push(["help", "Help"]);
+    return awTabs;
+  }
   if (canTranscript() && !teaches) return [["transcript", "Transcripts"], ...(viewGrades().length ? [["advisor", "Advisor view"]] : []), ["help", "Help"]];
   const t = [["classes", "My classes"], ["awards", "Awards"]];
   if (reviewGrades().length) t.unshift(["review", canApprove() ? "Principal review" : `Review (${reviewGrades()[0]}–${reviewGrades().slice(-1)[0]})`]);
@@ -387,15 +406,20 @@ function viewAsMenu() {
   const seen = new Set(p.grades.flatMap(advisorEmails));
   const reportSet = new Set((p.reportTeam || []).map(lc));
   const extraTr = (p.transcriptTeam || []).map(lc).filter((e) => !reportSet.has(e));
-  const teachers = (p.staff || []).map(lc).filter((e) => e && !seen.has(e)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const awardsOnlyList = [...new Set((p.awardsOnly || []).map(lc).filter(Boolean))].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const awardsOnlySet = new Set(awardsOnlyList);
+  const certReps = Object.entries(p.certificateReps || {});
+  const teachers = (p.staff || []).map(lc).filter((e) => e && !seen.has(e) && !awardsOnlySet.has(e)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   return `<select id="viewAs" class="btn small" style="max-width:230px;margin-right:6px" title="Preview the app as someone else (read-only)">
     <option value="">View as: myself</option>
     <optgroup label="Admin team (report cards &amp; transcripts)">${(p.reportTeam || []).map((e) => opt(e)).join("")}</optgroup>
     ${extraTr.length ? `<optgroup label="Transcripts team">${extraTr.map((e) => opt(e)).join("")}</optgroup>` : ""}
     <optgroup label="Division heads">${Object.entries(p.divisionHeads || {}).map(([e, gs]) => opt(e, `${nameOf(e)} (${gs[0]}–${gs[gs.length - 1]})`)).join("")}</optgroup>
     <optgroup label="Department heads">${Object.entries(p.departmentHeads || {}).map(([e, d]) => opt(e, `${nameOf(e)} (${d.name})`)).join("")}</optgroup>
+    ${certReps.length ? `<optgroup label="Certificate reps">${certReps.map(([e, d]) => opt(e, `${nameOf(e)} (${d})`)).join("")}</optgroup>` : ""}
+    ${awardsOnlyList.length ? `<optgroup label="Awards-only staff">${awardsOnlyList.map((e) => opt(e)).join("")}</optgroup>` : ""}
     <optgroup label="Leadership">${p.leadership.map((e) => opt(e)).join("")}</optgroup>
-    ${(p.librarians || []).length ? `<optgroup label="Librarian (certificates)">${p.librarians.map((e) => opt(e)).join("")}</optgroup>` : ""}
+    ${(p.librarians || []).length ? `<optgroup label="Certificates (central)">${p.librarians.map((e) => opt(e)).join("")}</optgroup>` : ""}
     <optgroup label="Class advisors">${advisorOpts.join("")}</optgroup>
     <optgroup label="Subject teachers &amp; staff">${teachers.map((e) => opt(e)).join("")}</optgroup>
     <optgroup label="Parents and bobaes">${opt("parent", "A parent (what they receive)")}${opt("student", "A bobae (My goals)")}</optgroup>
@@ -491,7 +515,7 @@ function viewClasses(main) {
   const hasLists = P().grades.some((g) => S.lists[marksListName(g)]);
   // A new period starts empty: offer to carry last period's classes over, once per period.
   const src = sourcePeriod();
-  const carryKey = src ? `${src.AcademicYear}|${src.Semester}|${src.Period}` : "";
+  const carryKey = src ? `${S.me}|${src.AcademicYear}|${src.Semester}|${src.Period}` : "";
   if (src && hasLists && S.carryFor !== carryKey) {
     S.carryFor = carryKey; S.carry = null; S.carryDone = new Set();
     loadCarry().then(render).catch(() => { S.carry = []; render(); });
@@ -720,6 +744,19 @@ function viewEntry(main) {
   const inClass = new Set(rows.map((r) => r.f.StudentID));
   const missingIds = rosterFor(grade).filter((s) => !inClass.has(s.f.Title));
   const listUrl = (r) => itemsUrl(marksListName(r.list));
+  const showMidCol = !isMidterm();
+  const midByStudent = new Map();
+  if (showMidCol) {
+    const midCandidates = allMidMarks().filter((m) => m.f.Subject === subject);
+    for (const r of rows) {
+      const sid = r.f.StudentID;
+      const matches = midCandidates.filter((m) => m.f.StudentID === sid);
+      const best = matches.find((m) => m.by === by && (m.f.ClassLevel || "") === level)
+        || matches.find((m) => (m.f.ClassLevel || "") === level)
+        || matches[0] || null;
+      if (best) midByStudent.set(sid, best);
+    }
+  }
   main.innerHTML = `
     <p><a href="#" id="back">← Back</a></p>
     <h1>${esc(grade)} · ${esc(subjectDisplay({ Subject: subject, ClassLevel: level }))}</h1>
@@ -729,19 +766,27 @@ function viewEntry(main) {
     ${supervisor ? notice("warn", "You are editing another teacher's class as advisor. Changes are logged in SharePoint version history.") : ""}
     <div class="legend"><b>Behaviour:</b> ${scale.map((b) => `<span>${b.value} = ${esc(b.label)}</span>`).join("")}<span>· Score 60–100 — 60 is the pass mark</span><span>· ⚑ = the advisor should raise this at the parent meeting</span></div>
     <div class="table-wrap"><table class="entry">
-      <thead><tr><th>#</th><th>Student</th><th class="num">Score <span class="small muted">(Schoology score)</span></th><th>Behaviour</th><th>Remark (optional, max ${P().remarkMaxLength})</th><th class="center" title="Flag a concern for the advisor">⚑ Flag</th><th></th>${editable && (mine || isAdmin()) ? "<th></th>" : ""}</tr></thead>
+      <thead><tr><th>#</th><th>Student</th>${showMidCol ? `<th class="num" title="Midterm score from ${esc(P().semester)} ${esc(P().academicYear)} (read-only)">Midterm</th>` : ""}<th class="num">Score <span class="small muted">(Schoology score)</span></th><th>Behaviour</th><th>Remark (optional, max ${P().remarkMaxLength})</th><th class="center" title="Flag a concern for the advisor">⚑ Flag</th><th></th>${editable && (mine || isAdmin()) ? "<th></th>" : ""}</tr></thead>
       <tbody>
-      ${rows.map((r, i) => `
+      ${rows.map((r, i) => {
+        const mid = showMidCol ? midByStudent.get(r.f.StudentID) : null;
+        const midVal = mid && !blank(mid.f.Score) ? esc(mid.f.Score) : "–";
+        const midTip = mid
+          ? `Midterm: ${blank(mid.f.Score) ? "blank" : mid.f.Score}${!blank(mid.f.Behaviour) ? ` · Behaviour ${mid.f.Behaviour}` : ""}${mid.f.Remark ? ` — ${mid.f.Remark}` : ""}`
+          : "No Midterm mark recorded for this subject";
+        return `
         <tr data-i="${i}">
           <td class="muted">${i + 1}</td>
           <td><div class="who-cell">${photo(r.f.StudentID, 32)}<div><b>${esc(r.f.CalledName || r.f.FullName)}</b>${r.list !== grade ? ` <span class="badge info" title="Belongs to ${esc(r.list)}; this mark goes on their ${esc(r.list)} report card">${esc(r.list)}</span>` : ""}<div class="small muted">${esc(r.f.FullName)} · ${esc(r.f.StudentID)}</div></div></div></td>
+          ${showMidCol ? `<td class="num muted" style="font-variant-numeric:tabular-nums" title="${esc(midTip)}">${midVal}${mid?.f.Concern ? ` <span style="color:var(--bad)" title="Midterm concern flagged">⚑</span>` : ""}</td>` : ""}
           <td class="num"><input class="score" inputmode="decimal" autocomplete="off" value="${blank(r.f.Score) ? "" : esc(r.f.Score)}" ${rowEditable(r) ? "" : "disabled"} aria-label="Score for ${esc(r.f.FullName)}"></td>
           <td><select class="beh" ${rowEditable(r) ? "" : "disabled"} aria-label="Behaviour for ${esc(r.f.FullName)}"><option value=""></option>${scale.map((b) => `<option value="${b.value}" ${Number(r.f.Behaviour) === b.value ? "selected" : ""}>${b.value} – ${esc(b.label)}</option>`).join("")}</select></td>
           <td><textarea class="remark" maxlength="${P().remarkMaxLength}" ${rowEditable(r) ? "" : "disabled"} aria-label="Remark for ${esc(r.f.FullName)}">${esc(r.f.Remark || "")}</textarea></td>
           <td class="center"><input type="checkbox" class="concern" ${r.f.Concern ? "checked" : ""} ${rowEditable(r) ? "" : "disabled"} aria-label="Flag a concern about ${esc(r.f.FullName)} for the advisor"></td>
           <td class="rowstate"></td>
           ${editable && (mine || isAdmin()) ? `<td>${rowEditable(r) ? `<button class="btn small danger rm" title="Remove this student from the class">✕</button>` : ""}</td>` : ""}
-        </tr>`).join("")}
+        </tr>`;
+      }).join("")}
       </tbody></table></div>
     ${editable && !mine && isAdmin() ? notice("", `To add a bobae, ask ${esc(rows[0]?.byName || rows[0]?.f.TeacherName || "the teacher")} to use <b>Add students</b> on this page. A row belongs to whoever creates it, so one added by you would start a separate class under your name that the teacher can't edit.`) : ""}
     ${editable && mine ? `
@@ -923,6 +968,7 @@ const trSem = (v) => (/^(s?1|fall)$/i.test(String(v).trim()) ? 1 : /^(s?2|spring
 // One bobae's grades across every year (live marks lists + the "Transcript History" list), the editable extras
 // (gender, graduation date, yearly attendance) and the printable A4 transcript.
 function viewTranscript(main) {
+  if (typeof viewTranscriptStudio === "function") return viewTranscriptStudio(main);
   if (!canTranscript()) return (main.innerHTML = `<p class="muted">Not available.</p>`);
   const T0 = P().transcript || {};
   const grades = P().grades.filter((g) => rosterFor(g).length);
@@ -1031,41 +1077,79 @@ function viewAdvisor(main) {
   const grades = viewGrades();
   if (!S.advGrade || !grades.includes(S.advGrade)) S.advGrade = grades[0] || "";
   const g = S.advGrade;
-  const rows = S.marks[g] || [];
+  const canToggleMid = !isMidterm();
+  const viewingMid = canToggleMid && S.advPeriod === "Midterm";
+  const rows = (viewingMid ? (S.midMarks || {})[g] : S.marks[g]) || [];
+  const commentsPool = viewingMid ? (S.midComments || []) : S.comments;
   const classes = groupClasses(rows).sort((a, b) => a.subject.localeCompare(b.subject));
   const expected = S.subjects.filter((s) => s.f.Grade === g && s.f.PrintsOnCard !== false);
   const notStarted = expected.filter((s) => !classes.some((c) => c.subject === s.f.Title));
   const roster = rosterFor(g);
   const subjCols = [...new Set([...expected.map((s) => s.f.Title), ...classes.map((c) => c.subject)])];
-  const commentFor = (id) => S.comments.find((c) => c.f.StudentID === id && c.f.Grade === g);
-  const canComment = canAdvise(g);
+  const commentFor = (id) => commentsPool.find((c) => c.f.StudentID === id && c.f.Grade === g);
+  const canComment = !viewingMid && canAdvise(g);
   const onlyMine = rows.length > 0 && rows.every((r) => r.by === S.me) && !isAdmin();
+  const openMidClass = viewingMid && S.advMidOpen ? classes.find((c) => `${c.grade}|${c.subject}|${c.level}|${c.by}` === S.advMidOpen) : null;
+  const openMidRows = openMidClass
+    ? rows.filter((r) => r.by === openMidClass.by && classGradeOf(r) === openMidClass.grade && r.f.Subject === openMidClass.subject && (r.f.ClassLevel || "") === openMidClass.level)
+      .sort((a, b) => (a.f.FullName || "").localeCompare(b.f.FullName || ""))
+    : [];
+  const periodText = viewingMid ? `${P().semester} ${P().academicYear} · Midterm (read-only)` : termLabel();
   main.innerHTML = `
     <h1>Advisor view</h1>
-    <div class="row" style="margin-bottom:12px">
+    <div class="row" style="margin-bottom:12px; align-items:flex-end">
       <label style="max-width:180px"><span>Grade</span><select id="advGrade">${grades.map((x) => `<option ${x === g ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
-      <div class="muted small" style="padding-bottom:8px">Advisor: ${esc(advisorName(g) || "not set")} · <span class="badge info">${esc(termLabel())}</span></div>
-      <button class="btn primary" id="toPtc" style="margin-left:auto">${isMidterm() ? "PTC sheets for" : "Student summaries for"} ${esc(g)} →</button>
+      ${canToggleMid ? `<div style="padding-bottom:2px"><div class="flow-seg" role="tablist" aria-label="Reporting period">
+        <button type="button" role="tab" data-advp="Final" aria-selected="${!viewingMid}">Final (current)</button>
+        <button type="button" role="tab" data-advp="Midterm" aria-selected="${viewingMid}">Midterm (read-only)</button>
+      </div></div>` : ""}
+      <div class="muted small" style="padding-bottom:8px">Advisor: ${esc(advisorName(g) || "not set")} · <span class="badge ${viewingMid ? "warn" : "info"}">${esc(periodText)}</span></div>
+      ${!viewingMid ? `<button class="btn primary" id="toPtc" style="margin-left:auto">${isMidterm() ? "PTC sheets for" : "Student summaries for"} ${esc(g)} →</button>` : ""}
     </div>
     <div id="flash"></div>
+    ${viewingMid ? notice("info", `Viewing <b>Midterm (read-only)</b> scores and notes for ${esc(P().semester)} ${esc(P().academicYear)}. Switch back to <b>Final (current)</b> to edit comments or open live classes.`) : ""}
     ${onlyMine ? notice("warn", "You can only see your own classes in this grade. Ask ICT to give you advisor access in Setup → Permissions.") : ""}
     <div class="stats">
       <div class="stat"><div class="k">Subjects submitted</div><div class="v">${classes.filter((c) => c.submitted).length} / ${Math.max(expected.length, classes.length)}</div></div>
       <div class="stat"><div class="k">Not started</div><div class="v">${notStarted.length}</div></div>
       <div class="stat"><div class="k">Students</div><div class="v">${roster.length}</div></div>
       <div class="stat"><div class="k">⚑ Concerns flagged</div><div class="v">${rows.filter((r) => r.f.Concern).length}</div></div>
-      <div class="stat"><div class="k">${isMidterm() ? "PTC notes written" : "Advisor comments written"}</div><div class="v">${roster.filter((s) => (commentFor(s.f.Title)?.f.Comment || "").trim()).length} / ${roster.length}</div></div>
+      <div class="stat"><div class="k">${isMidterm() || viewingMid ? "PTC notes written" : "Advisor comments written"}</div><div class="v">${roster.filter((s) => (commentFor(s.f.Title)?.f.Comment || "").trim()).length} / ${roster.length}</div></div>
     </div>
-    <h2>Subjects</h2>
+    <h2>Subjects${viewingMid ? " (Midterm)" : ""}</h2>
     <div class="table-wrap"><table>
       <thead><tr><th>Subject</th><th>Teacher</th><th>Progress</th><th></th></tr></thead>
       <tbody>
-        ${classes.map((c, i) => `<tr><td>${esc(subjectDisplay({ Subject: c.subject, ClassLevel: c.level }))}${c.grade !== g ? ` <span class="badge info" title="These ${esc(g)} bobaes sit in a ${esc(c.grade)} class">in ${esc(c.grade)} class</span>` : ""}</td><td>${esc(c.byName)}</td><td>${statusBadge(c)}</td><td><button class="btn small" data-open="${i}">Open</button></td></tr>`).join("")}
+        ${classes.map((c, i) => {
+          const ck = `${c.grade}|${c.subject}|${c.level}|${c.by}`;
+          const isOpen = viewingMid && S.advMidOpen === ck;
+          return `<tr><td>${esc(subjectDisplay({ Subject: c.subject, ClassLevel: c.level }))}${c.grade !== g ? ` <span class="badge info" title="These ${esc(g)} bobaes sit in a ${esc(c.grade)} class">in ${esc(c.grade)} class</span>` : ""}</td><td>${esc(c.byName)}</td><td>${statusBadge(c)}</td><td>${viewingMid
+            ? `<button class="btn small" data-midview="${esc(ck)}">${isOpen ? "Hide marks" : "View marks"}</button>`
+            : `<button class="btn small" data-open="${i}">Open</button>`}</td></tr>`;
+        }).join("")}
         ${notStarted.map((s) => `<tr><td>${esc(s.f.Title)}</td><td class="muted">${esc(s.f.Teacher || "—")}</td><td><span class="badge bad">No class created</span></td><td></td></tr>`).join("")}
         ${!classes.length && !notStarted.length ? `<tr><td colspan="4" class="muted">No subjects yet.</td></tr>` : ""}
       </tbody></table></div>
-    <h2>Marks overview</h2>
-    <p class="small muted">Score / behaviour. Highlighted cells are in a class but not yet filled in.</p>
+    ${openMidClass ? `
+      <div class="card" style="margin-top:12px">
+        <div class="row" style="justify-content:space-between; align-items:center; margin-bottom:8px">
+          <h3 style="margin:0">${esc(g)} · ${esc(subjectDisplay({ Subject: openMidClass.subject, ClassLevel: openMidClass.level }))} — Midterm scores <span class="small muted">(${esc(openMidClass.byName)}, read-only)</span></h3>
+          <button type="button" class="btn small" id="closeMidView">Close</button>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>#</th><th>Student</th><th class="num">Midterm Score</th><th>Behaviour</th><th>Remark</th><th class="center">⚑</th></tr></thead>
+          <tbody>${openMidRows.map((r, i) => `<tr>
+            <td class="muted">${i + 1}</td>
+            <td><b>${esc(r.f.CalledName || r.f.FullName)}</b> <span class="small muted">${esc(r.f.FullName)}</span></td>
+            <td class="num" style="font-variant-numeric:tabular-nums"><b>${blank(r.f.Score) ? "–" : esc(r.f.Score)}</b></td>
+            <td class="small">${blank(r.f.Behaviour) ? "–" : esc(behLabel(r.f.Behaviour))}</td>
+            <td class="small">${esc(r.f.Remark || "")}</td>
+            <td class="center">${r.f.Concern ? `<span style="color:var(--bad)">⚑</span>` : ""}</td>
+          </tr>`).join("")}</tbody>
+        </table></div>
+      </div>` : ""}
+    <h2>Marks overview${viewingMid ? " (Midterm)" : ""}</h2>
+    <p class="small muted">Score / behaviour. Highlighted cells are in a class but not yet filled in. Hover a cell to read the teacher's remark.</p>
     <div class="table-wrap"><table class="matrix">
       <thead><tr><th class="sticky">Student</th>${subjCols.map((s) => `<th class="subj">${esc(s)}</th>`).join("")}</tr></thead>
       <tbody>${roster.map((s) => `<tr><td class="sticky"><b>${esc(s.f.CalledName || s.f.FullName)}</b><div class="small muted">${esc(s.f.FullName)}</div></td>${subjCols.map((sub) => {
@@ -1074,7 +1158,7 @@ function viewAdvisor(main) {
         const miss = blank(r.f.Score) || blank(r.f.Behaviour);
         return `<td class="cell ${miss ? "missing" : ""}" title="${esc(r.byName)}${r.f.Remark ? " — " + esc(r.f.Remark) : ""}">${blank(r.f.Score) ? "–" : esc(r.f.Score)} / ${blank(r.f.Behaviour) ? "–" : esc(r.f.Behaviour)}${r.f.Concern ? ` <span style="color:var(--bad)" title="Concern flagged">⚑</span>` : ""}</td>`;
       }).join("")}</tr>`).join("")}</tbody></table></div>
-    <h2>${isMidterm() ? "PTC notes" : "Advisor comments"}</h2>
+    <h2>${isMidterm() || viewingMid ? "PTC notes" : "Advisor comments"}${viewingMid ? " (Midterm, read-only)" : ""}</h2>
     <p class="small muted">${!canComment ? "Read only." : isMidterm()
       ? "Optional, one per student. It prints at the top of their PTC sheet, e.g. \"Promoted from ESL to regular classes this semester\". Saves when you leave the box."
       : "One comment per student. It prints in the teacher's comments box on page 1 of the report card. Saves when you leave the box."}</p>
@@ -1084,12 +1168,17 @@ function viewAdvisor(main) {
         <tr data-sid="${esc(s.f.Title)}"><td><div class="who-cell">${photo(s.f.Title, 40)}<div><b>${esc(s.f.CalledName || s.f.FullName)}</b><div class="small muted">${esc(s.f.FullName)}</div></div></div></td>
         <td><textarea class="cmt" rows="3" maxlength="1200" ${canComment ? "" : "disabled"}>${esc(c?.f.Comment || "")}</textarea></td>
         <td class="rowstate"></td></tr>`; }).join("")}</tbody></table></div>`;
-  $("#advGrade").onchange = (e) => { S.advGrade = e.target.value; render(); };
-  $("#toPtc").onclick = () => go("ptc");
+  $("#advGrade").onchange = (e) => { S.advGrade = e.target.value; S.advMidOpen = ""; render(); };
+  $$("[data-advp]", main).forEach((b) => (b.onclick = () => { S.advPeriod = b.dataset.advp === "Midterm" ? "Midterm" : ""; S.advMidOpen = ""; render(); }));
+  const ptcBtn = $("#toPtc"); if (ptcBtn) ptcBtn.onclick = () => go("ptc");
   $$("[data-open]").forEach((b) => (b.onclick = () => { const c = classes[+b.dataset.open]; openClass(c.grade, c.subject, c.level, c.by, "advisor"); }));
-  for (const tr of $$("tr[data-sid]", main)) {
-    const ta = $(".cmt", tr), state = $(".rowstate", tr), sid = tr.dataset.sid;
-    ta.onchange = () => saveComment(g, sid, ta.value, state);
+  $$("[data-midview]").forEach((b) => (b.onclick = () => { S.advMidOpen = S.advMidOpen === b.dataset.midview ? "" : b.dataset.midview; render(); }));
+  const closeMid = $("#closeMidView"); if (closeMid) closeMid.onclick = () => { S.advMidOpen = ""; render(); };
+  if (canComment) {
+    for (const tr of $$("tr[data-sid]", main)) {
+      const ta = $(".cmt", tr), state = $(".rowstate", tr), sid = tr.dataset.sid;
+      ta.onchange = () => saveComment(g, sid, ta.value, state);
+    }
   }
 }
 // Advisor comment for one bobae: update their row for this period, or create it. Shows progress in `state`.
@@ -1942,6 +2031,7 @@ function viewSetup(main) {
         <label class="wide"><span>Transcripts access: extra staff who can open the Transcripts tab and edit Transcript Info/History (Admin team and Admins are included automatically). One email per line. After saving, click Apply permissions (step 4).</span><textarea id="sTranscript" rows="2" placeholder="name@zhongshischool.org">${esc((p.transcriptTeam || []).join("\n"))}</textarea></label>
         <label class="wide"><span>Division heads: read-only view of their own grades. One per line, as <code>email = G1 G2 G3</code></span><textarea id="sHeads" rows="2">${esc(Object.entries(p.divisionHeads || {}).map(([e, gs]) => `${e} = ${gs.join(" ")}`).join("\n"))}</textarea></label>
         <label class="wide"><span>Certificate reps: check (verify) and print their department's certificates. One per line, as <code>email = Department</code> (${CERT_DEPTS.slice(0, 6).join(", ")}, School). After saving, re-run Permissions (step 4).</span><textarea id="sReps" rows="2">${esc(Object.entries(p.certificateReps || {}).map(([e, d]) => `${e} = ${d}`).join("\n"))}</textarea></label>
+        <label class="wide"><span>Awards-only staff (non-teaching staff such as Exam Officer who enter Awards &amp; Service Points without My classes). One per line, as <code>email</code> or <code>email = Full Name</code>. After saving, click Save staff &amp; apply permissions (step 4).</span><textarea id="sAwardsOnly" rows="2" placeholder="rsumeg-ang@zhongshischool.org = Rakel Sumeg-ang">${esc((p.awardsOnly || []).map((e) => { const em = lc(e), custom = (S.settings?.names || {})[em]; return custom ? `${em} = ${custom}` : em; }).join("\n"))}</textarea></label>
         <label class="wide"><input type="checkbox" id="sCatchup" ${p.awardCatchup ? "checked" : ""}> Catch-up: show "(Midterm)" awards during the Final period, so advisors can finish late midterm entries.</label>
       </div>
       <h3 style="margin-top:14px">Class advisors</h3>
@@ -2108,19 +2198,25 @@ function viewSetup(main) {
       + (oddTypes.length ? ` Check certificate type: ${oddTypes.join(", ")}.` : "");
   });
 
-  const parseStaffBox = () => {
-    const staff = [], names = { ...(C.names || {}), ...(S.settings?.names || {}) };
-    for (const raw of $("#staffEmails").value.split("\n")) {
+  const parseEmailNameBox = (sel, namesMap) => {
+    const out = [];
+    for (const raw of $(sel).value.split("\n")) {
       const line = raw.trim(); if (!line) continue;
       const eq = line.indexOf("=");
       if (eq > 0) {
         const em = lc(line.slice(0, eq)), nm = line.slice(eq + 1).trim();
-        if (em.includes("@")) { staff.push(em); if (nm) names[em] = nm; }
+        if (em.includes("@")) { out.push(em); if (nm) namesMap[em] = nm; }
       } else {
-        for (const em of emailsOf(line)) staff.push(em);
+        for (const em of emailsOf(line)) out.push(em);
       }
     }
-    return { staff: [...new Set(staff)], names };
+    return [...new Set(out)];
+  };
+  const parseStaffBox = () => {
+    const names = { ...(C.names || {}), ...(S.settings?.names || {}) };
+    const staff = parseEmailNameBox("#staffEmails", names);
+    const awardsOnly = parseEmailNameBox("#sAwardsOnly", names);
+    return { staff, awardsOnly, names };
   };
   const collectSettingsJson = () => {
     const lines = (id) => $(id).value.split(/[\s,;]+/).map(lc).filter(Boolean);
@@ -2136,11 +2232,11 @@ function viewSetup(main) {
       const [e, d] = line.split("="); const email = lc(e), dept = String(d || "").trim();
       if (email.includes("@") && dept) certificateReps[email] = dept;
     }
-    const { staff, names } = parseStaffBox();
+    const { staff, awardsOnly, names } = parseStaffBox();
     return {
       academicYear: $("#sYear").value.trim(), semester: $("#sSem").value, period: $("#sPeriod").value,
       admins: lines("#sAdmins"), leadership: lines("#sLead"),
-      reportTeam: lines("#sReport"), transcriptTeam: lines("#sTranscript"),
+      reportTeam: lines("#sReport"), transcriptTeam: lines("#sTranscript"), awardsOnly,
       divisionHeads, certificateReps, awardCatchup: $("#sCatchup").checked, advisors, staff, names,
     };
   };
@@ -2387,7 +2483,8 @@ async function applyPermissions(specs, staffEmails, out) {
   const librarians = (P().librarians || []).map(lc);
   const deptHeads = Object.entries(P().departmentHeads || {}).map(([e, d]) => [lc(e), d.grades || []]);
   const certReps = Object.keys(P().certificateReps || {}).map(lc);
-  const everyone = [...new Set([...staffEmails, ...P().grades.flatMap(advisorEmails), ...reportTeam, ...transcriptTeam, ...heads.map(([e]) => e), ...deptHeads.map(([e]) => e), ...librarians, ...certReps])];
+  const awardsOnly = (P().awardsOnly || []).map(lc);
+  const everyone = [...new Set([...staffEmails, ...awardsOnly, ...P().grades.flatMap(advisorEmails), ...reportTeam, ...transcriptTeam, ...heads.map(([e]) => e), ...deptHeads.map(([e]) => e), ...librarians, ...certReps])];
   const wantSet = new Set(everyone);
   const userIds = {};
   const userId = async (e) => (userIds[e] = userIds[e] || (await sp("POST", "web/ensureuser", { logonName: claims(e) })).Id);
@@ -2465,17 +2562,101 @@ function viewPde(main) {
   main.innerHTML = `
     <div class="row" style="gap:6px;margin-bottom:14px">${secs.map(([k, n]) => `<button class="btn small ${k === sec ? "primary" : ""}" data-pde="${k}">${n}</button>`).join("")}</div>
     ${sec === "analytics" ? `<div id="pdeAnalytics"></div>`
-      : sec === "map" ? `
-      <img src="pde-flow-map.png" alt="How PDE works: set goals, teacher agrees and supports, track progress, PDE awards" style="display:block;width:100%;max-width:980px;margin:0 auto;border:1px solid var(--border);border-radius:12px">
-      <div class="card" style="max-width:980px;margin:16px auto 0"><h3>How PDE works at WZFS</h3>
-        <p class="small">Every semester, each bobae sets a <b>target score</b>, a <b>goal</b> and an <b>action plan</b> for each core subject. The subject teacher agrees the goal, adds how they will help, and gives feedback through the semester. Each month the score is compared with the target, and the advisor follows up with anyone off track. At the end of the semester the advisors and co-advisors choose the PDE awards — <b>Goal Master</b>, <b>Excellence</b> and <b>Resilience</b> — which appear on the report card like every other award.</p>
-        <p class="small">Core values are rated 1–4 each semester: subject teachers rate the first two values, the advisor rates all five. One semester at a time — targets, progress and behaviour-card counts reset each semester.</p>
-      </div>`
+      : sec === "map" ? `<div id="pdeFlow"></div>`
       : sec === "goals" ? `<div id="pdeGoals"></div>` : `<div id="pdeCards"></div>`}`;
   $$("[data-pde]", main).forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.pdeSec = b.dataset.pde; render(); window.scrollTo(0, 0); }));
   if (sec === "analytics" && typeof mountPdeAnalytics === "function") mountPdeAnalytics($("#pdeAnalytics"), { context: "pde" });
+  if (sec === "map") mountPdeFlowGuide($("#pdeFlow"), showAnalytics);
   if (sec === "goals") viewPdeGoals($("#pdeGoals"));
   if (sec === "cards") viewPdeCards($("#pdeCards"));
+}
+
+function mountPdeFlowGuide(box, showAnalytics) {
+  if (!box) return;
+  const myTabs = new Map(tabsFor());
+  const steps = [
+    {
+      id: "p1", color: "fc-teal", title: "1. Set goals",
+      text: "Start of the semester: target score + goal + action plan for each core subject. G6–12 & ZSA students write their own; advisors enter goals for G1–5.",
+      note: "Live now",
+      pdeSec: "goals", btnLabel: "Open Bobae goals →",
+    },
+    {
+      id: "p2", color: "fc-blue", title: "2. Teacher agrees & supports",
+      text: "The subject teacher reviews each goal, adds how they will help the student, and writes feedback through the semester.",
+      pdeSec: "goals", btnLabel: "Open Bobae goals →",
+    },
+    {
+      id: "p3", color: "fc-navy", title: "3. Track progress & cards",
+      text: "Scores are compared against targets across grades, while teachers log green and yellow behaviour cards and advisors follow up with students off track.",
+      pdeSec: showAnalytics ? "analytics" : "cards",
+      btnLabel: showAnalytics ? "Open PDE Analytics →" : "Open Behaviour cards →",
+    },
+    {
+      id: "p4", color: "fc-green", title: "4. PDE & behaviour awards",
+      text: "Goal Master, Excellence and Resilience (chosen by advisors), plus Green Card, English Token and Excellent Behaviour awards go into the Awards tab and onto the report card.",
+      tab: "awards", btnLabel: "Open Awards →",
+    },
+  ];
+  const goodToKnow = [
+    ["Bobae goals are live now", "G6–12 and ZSA students sign in with their school Microsoft account; advisors enter goals for G1–5."],
+    ["Own secure SharePoint site", "PDE lives on its own private site — each student sees only their own goals and their own behaviour cards."],
+    ["Yellow & green cards", "Teachers record green and yellow cards visually; advisors enter Final semester totals and confirm eligible Green Card (Bronze 25, Silver 50, Gold 75, Platinum 150), English Token, and Excellent Behaviour awards."],
+    ["One semester at a time", "Targets, progress and behaviour-card counts reset at the start of each semester."],
+  ];
+  const jumpHtml = (st) => {
+    if (st.pdeSec) return `<button type="button" class="flow-go" data-go-pde="${esc(st.pdeSec)}">${esc(st.btnLabel)}</button>`;
+    if (st.tab && myTabs.has(st.tab)) return `<button type="button" class="flow-go" data-go-tab="${esc(st.tab)}">${esc(st.btnLabel)}</button>`;
+    return "";
+  };
+  box.innerHTML = `
+    <section class="flow-box" aria-label="How PDE works">
+      <div class="flow-head">
+        <div>
+          <h2 class="flow-title">How PDE works</h2>
+          <p class="flow-sub">Purpose-Driven Education — from a goal on day 1 to the report card</p>
+        </div>
+        <div class="flow-controls">
+          <span class="badge info">${esc(termLabel())}</span>
+        </div>
+      </div>
+      <div class="flow-steps cols-4">
+        ${steps.map((st) => `
+          <div class="flow-step-wrap">
+            <div class="flow-card ${st.color} ${S.pdeFlowStep === st.id ? "active" : ""}" data-pstep="${st.id}" tabindex="0" role="button" aria-pressed="${S.pdeFlowStep === st.id}">
+              <h3>${esc(st.title)}</h3>
+              <p>${esc(st.text)}</p>
+              ${st.note ? `<div class="flow-card-note">${esc(st.note)}</div>` : ""}
+              ${jumpHtml(st)}
+            </div>
+          </div>`).join("")}
+      </div>
+      <div class="flow-down" aria-hidden="true"><div class="arrow"></div></div>
+      <div class="flow-banner ${S.pdeFlowStep === "p5" ? "active" : ""}" data-pstep="p5" tabindex="0" role="button" aria-pressed="${S.pdeFlowStep === "p5"}">
+        <h3>Parents, advisors and leadership see the same picture</h3>
+        <p>No score is ever typed twice — PDE uses the same sign-in, roster and marks as the rest of the app.</p>
+        ${showAnalytics ? `<button type="button" class="flow-go" data-go-pde="analytics">Open PDE Analytics →</button>` : ""}
+      </div>
+      <div class="flow-bottom">
+        <div class="flow-panel pde">
+          <h3>Core values</h3>
+          <p>Rated 1–4 each semester. Subject teachers rate the first two values; the advisor rates all five.</p>
+          <p style="margin-top:8px"><button type="button" class="btn small flow-go" data-go-pde="cards">Open Behaviour cards →</button></p>
+        </div>
+        <div class="flow-panel">
+          <h3>Good to know</h3>
+          <ul>${goodToKnow.map(([lead, rest]) => `<li><b>${esc(lead)}</b> — ${esc(rest)}</li>`).join("")}</ul>
+        </div>
+      </div>
+    </section>`;
+
+  $$("[data-pstep]", box).forEach((card) => {
+    const toggle = () => { S.pdeFlowStep = S.pdeFlowStep === card.dataset.pstep ? "" : card.dataset.pstep; mountPdeFlowGuide(box, showAnalytics); };
+    card.onclick = (e) => { if (e.target.closest(".flow-go")) return; toggle(); };
+    card.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { if (e.target.closest(".flow-go")) return; e.preventDefault(); toggle(); } };
+  });
+  $$("[data-go-pde]", box).forEach((btn) => (btn.onclick = (e) => { e.stopPropagation(); S.pdeSec = btn.dataset.goPde; render(); window.scrollTo(0, 0); }));
+  $$("[data-go-tab]", box).forEach((btn) => (btn.onclick = (e) => { e.stopPropagation(); go(btn.dataset.goTab); }));
 }
 
 // ── Reporting & Awards Flow Guide ────────────────────────────
@@ -2531,7 +2712,7 @@ function flowGuideData(fp) {
         ["Advisors", mid ? "review their class, write PTC notes & print PTC sheets." : "review their class, go-ahead."],
         ["Principal / division heads", mid ? "monitor grade progress before PTCs." : "final go-ahead per grade."],
         ["Admin team", mid ? "generate report cards & transcripts at Final." : "generate report cards & transcripts."],
-        ["Librarian", "prints certificates."],
+        ["Department reps & school office", "verify and print certificates (department reps handle their department & event certificates)."],
       ],
     },
     awards: {
@@ -2551,12 +2732,12 @@ function flowGuideData(fp) {
         { id: "a3", color: "fc-navy", title: "3. The certificate is generated",
           text: "One school style for every subject and event. Ready on the Certificates tab.",
           tab: "certs" },
-        { id: "a4", color: "fc-green", title: "4. The librarian prints it",
-          text: "All certificates are printed for you. You don't print anything yourself.",
+        { id: "a4", color: "fc-green", title: "4. Verified & printed for you",
+          text: "Certificates are verified and printed via the Certificates tab — department reps handle their event/department certificates and school awards are printed centrally. You don't print anything yourself.",
           tab: "certs" },
       ],
       goodToKnow: [
-        ["Don't make your own certificates", "for your subject, department or event. Just enter the award; the app generates the certificate."],
+        ["Don't make your own certificates", "for your subject, department or event. Just enter the award; the app generates the certificate (if you already printed your own design, tick 'Already prepared')."],
         ["", "The award list follows the Principal's criteria, so the certificate type is always mapped correctly."],
         ["Missing an event or award?", "Tell Glen — he will add it under the right category. Categories cover all groups."],
         ["", "Not sure how to enter something? Ask Glen — happy to help you step by step."],

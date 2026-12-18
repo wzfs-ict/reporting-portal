@@ -307,6 +307,45 @@
   .tr-sum { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .tr-scale td { text-align: center; }
   .tr-sign { margin: 10px 0 0 55%; text-align: center; } .tr-sign img { height: 17mm; display: block; margin: 0 auto -2px; } .tr-date { font: 11pt "Times New Roman", serif; margin-top: -4mm; }
   .tr-foot { text-align: center; margin-top: 8mm; font-size: 8pt; } .tr-foot b { font: 700 11pt "Times New Roman", serif; display: block; }
+
+  /* Transcript Studio workspace chrome (screen only; hidden on print via .no-print) */
+  .tr-studio-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tr-studio-head h1 { margin: 0 0 2px; }
+  .tr-studio-head .lede { margin: 0; }
+  .tr-kpi-grid { display: grid; gap: 12px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 16px; }
+  .tr-kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 15px; display: flex; flex-direction: column; gap: 2px; }
+  .tr-kpi .k { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .tr-kpi .v { font-size: 24px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; color: var(--text); }
+  .tr-kpi .sub { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tr-kpi .v.c-ok { color: var(--ok); }
+  .tr-kpi .v.c-warn { color: var(--warn); }
+  .tr-kpi .v.c-bad { color: var(--bad); }
+  .tr-num { font-variant-numeric: tabular-nums; text-align: right; }
+  .tr-yr-cell { font-variant-numeric: tabular-nums; font-size: 12.5px; white-space: nowrap; }
+  .tr-yr-ok { color: var(--ok); font-weight: 600; }
+  .tr-yr-part { color: var(--warn); font-weight: 600; }
+  .tr-yr-miss { color: var(--muted); }
+  .tr-yr-err { color: var(--bad); font-weight: 600; }
+  .tr-status-ok { color: var(--ok); font-weight: 600; }
+  .tr-status-warn { color: var(--warn); font-weight: 600; }
+  .tr-status-bad { color: var(--bad); font-weight: 600; }
+  .tr-editor-grid { width: 100%; border-collapse: collapse; }
+  .tr-editor-grid th, .tr-editor-grid td { padding: 6px 8px; vertical-align: middle; }
+  .tr-editor-grid input[type="text"], .tr-editor-grid input[type="number"], .tr-editor-grid select { padding: 6px 8px; font-size: 13.5px; }
+  .tr-mark-in { width: 78px; text-align: right; font-variant-numeric: tabular-nums; }
+  .tr-cred-wrap { display: flex; gap: 6px; align-items: center; }
+  .tr-cred-sel { width: 112px; }
+  .tr-cred-custom { width: 72px; text-align: right; font-variant-numeric: tabular-nums; }
+  .tr-paste-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-top: 12px; }
+  .tr-paste-box textarea { width: 100%; min-height: 110px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.45; }
+  .tr-drop { border: 1.5px dashed var(--border); border-radius: 10px; padding: 20px; text-align: center; background: var(--surface-2); transition: border-color 150ms ease, background-color 150ms ease; }
+  .tr-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  .tr-progress { height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: 8px; }
+  .tr-progress > i { display: block; height: 100%; background: var(--accent); transition: width 150ms ease; }
+  .tr-preview-scroll { overflow-x: auto; padding: 10px 0 24px; }
+  .tr-actions-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tr-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+  @media (max-width: 900px) { .tr-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tr-split { grid-template-columns: 1fr; } }
   .ptc-key { display: flex; gap: 12px; font-size: calc(9.5px * var(--ptc-scale, 1)); color: #5d6675; margin: calc(5px * var(--ptc-scale, 1)) 0 calc(2px * var(--ptc-scale, 1)); }
   .ptc-key span { display: flex; align-items: center; gap: 4px; } .ptc-key i { width: 14px; }
   .ptc-q { font-size: calc(11.5px * var(--ptc-scale, 1)); } .ptc-q.concern b { color: #b3261e; }
@@ -352,6 +391,7 @@
 
 <script src="config.js"></script>
 <script src="app.js"></script>
+<script src="transcript.js"></script>
 <script src="pde.js"></script>
 <script>
 // PTC print fit — same idea as the Report Card app's page scaling: when a sheet's
