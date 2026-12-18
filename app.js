@@ -766,13 +766,14 @@ function viewEntry(main) {
     ${supervisor ? notice("warn", "You are editing another teacher's class as advisor. Changes are logged in SharePoint version history.") : ""}
     <div class="legend"><b>Behaviour:</b> ${scale.map((b) => `<span>${b.value} = ${esc(b.label)}</span>`).join("")}<span>· Score 60–100 — 60 is the pass mark</span><span>· ⚑ = the advisor should raise this at the parent meeting</span></div>
     <div class="table-wrap"><table class="entry">
-      <thead><tr><th>#</th><th>Student</th>${showMidCol ? `<th class="num" title="Midterm score from ${esc(P().semester)} ${esc(P().academicYear)} (read-only)">Midterm</th>` : ""}<th class="num">Score <span class="small muted">(Schoology score)</span></th><th>Behaviour</th><th>Remark (optional, max ${P().remarkMaxLength})</th><th class="center" title="Flag a concern for the advisor">⚑ Flag</th><th></th>${editable && (mine || isAdmin()) ? "<th></th>" : ""}</tr></thead>
+      <thead><tr><th>#</th><th>Student</th>${showMidCol ? `<th class="num" title="Midterm score from ${esc(P().semester)} ${esc(P().academicYear)} (read-only)">Midterm</th>` : ""}<th class="num">Score <span class="small muted">(Schoology score)</span></th>${showMidCol ? `<th title="Midterm behaviour from ${esc(P().semester)} ${esc(P().academicYear)} (read-only)">Midterm beh.</th>` : ""}<th>Behaviour</th><th>Remark (optional, max ${P().remarkMaxLength})</th><th class="center" title="Flag a concern for the advisor">⚑ Flag</th><th></th>${editable && (mine || isAdmin()) ? "<th></th>" : ""}</tr></thead>
       <tbody>
       ${rows.map((r, i) => {
         const mid = showMidCol ? midByStudent.get(r.f.StudentID) : null;
         const midVal = mid && !blank(mid.f.Score) ? esc(mid.f.Score) : "–";
+        const midBehVal = mid && !blank(mid.f.Behaviour) ? esc(behLabel(mid.f.Behaviour)) : "–";
         const midTip = mid
-          ? `Midterm: ${blank(mid.f.Score) ? "blank" : mid.f.Score}${!blank(mid.f.Behaviour) ? ` · Behaviour ${mid.f.Behaviour}` : ""}${mid.f.Remark ? ` — ${mid.f.Remark}` : ""}`
+          ? `Midterm: ${blank(mid.f.Score) ? "blank" : mid.f.Score}${!blank(mid.f.Behaviour) ? ` · Behaviour ${behLabel(mid.f.Behaviour)}` : ""}${mid.f.Remark ? ` — ${mid.f.Remark}` : ""}`
           : "No Midterm mark recorded for this subject";
         return `
         <tr data-i="${i}">
@@ -780,6 +781,7 @@ function viewEntry(main) {
           <td><div class="who-cell">${photo(r.f.StudentID, 32)}<div><b>${esc(r.f.CalledName || r.f.FullName)}</b>${r.list !== grade ? ` <span class="badge info" title="Belongs to ${esc(r.list)}; this mark goes on their ${esc(r.list)} report card">${esc(r.list)}</span>` : ""}<div class="small muted">${esc(r.f.FullName)} · ${esc(r.f.StudentID)}</div></div></div></td>
           ${showMidCol ? `<td class="num muted" style="font-variant-numeric:tabular-nums" title="${esc(midTip)}">${midVal}${mid?.f.Concern ? ` <span style="color:var(--bad)" title="Midterm concern flagged">⚑</span>` : ""}</td>` : ""}
           <td class="num"><input class="score" inputmode="decimal" autocomplete="off" value="${blank(r.f.Score) ? "" : esc(r.f.Score)}" ${rowEditable(r) ? "" : "disabled"} aria-label="Score for ${esc(r.f.FullName)}"></td>
+          ${showMidCol ? `<td class="small muted" style="white-space:nowrap;font-variant-numeric:tabular-nums" title="${esc(midTip)}">${midBehVal}</td>` : ""}
           <td><select class="beh" ${rowEditable(r) ? "" : "disabled"} aria-label="Behaviour for ${esc(r.f.FullName)}"><option value=""></option>${scale.map((b) => `<option value="${b.value}" ${Number(r.f.Behaviour) === b.value ? "selected" : ""}>${b.value} – ${esc(b.label)}</option>`).join("")}</select></td>
           <td><textarea class="remark" maxlength="${P().remarkMaxLength}" ${rowEditable(r) ? "" : "disabled"} aria-label="Remark for ${esc(r.f.FullName)}">${esc(r.f.Remark || "")}</textarea></td>
           <td class="center"><input type="checkbox" class="concern" ${r.f.Concern ? "checked" : ""} ${rowEditable(r) ? "" : "disabled"} aria-label="Flag a concern about ${esc(r.f.FullName)} for the advisor"></td>
@@ -1104,7 +1106,7 @@ function viewAdvisor(main) {
         <button type="button" role="tab" data-advp="Midterm" aria-selected="${viewingMid}">Midterm (read-only)</button>
       </div></div>` : ""}
       <div class="muted small" style="padding-bottom:8px">Advisor: ${esc(advisorName(g) || "not set")} · <span class="badge ${viewingMid ? "warn" : "info"}">${esc(periodText)}</span></div>
-      ${!viewingMid ? `<button class="btn primary" id="toPtc" style="margin-left:auto">${isMidterm() ? "PTC sheets for" : "Student summaries for"} ${esc(g)} →</button>` : ""}
+      <button class="btn primary" id="toPtc" style="margin-left:auto">${viewingMid ? "Midterm PTC sheets for" : isMidterm() ? "PTC sheets for" : "Student summaries for"} ${esc(g)} →</button>
     </div>
     <div id="flash"></div>
     ${viewingMid ? notice("info", `Viewing <b>Midterm (read-only)</b> scores and notes for ${esc(P().semester)} ${esc(P().academicYear)}. Switch back to <b>Final (current)</b> to edit comments or open live classes.`) : ""}
@@ -1411,8 +1413,10 @@ function viewCerts(main) {
 }
 
 // ── PTC sheets (advisor's parent-meeting helper, not an official report) ──
-function ptcStudents(g) {
-  const rows = S.marks[g] || [];
+function ptcStudents(g, useMid = false) {
+  const midMode = useMid || isMidterm();
+  const rows = (useMid ? (S.midMarks || {})[g] : S.marks[g]) || [];
+  const cmtPool = useMid ? (S.midComments || []) : S.comments;
   const order = (r) => { const s = S.subjects.find((x) => x.f.Grade === g && x.f.Title === r.f.Subject); return s ? (s.f.SortOrder ?? 999) : 999; };
   // Primary PTC sheets show only the core subjects (Chinese, English, Maths, Science, and Accelerated English where taught).
   const core = isPrimary(g) ? ((P().primary || {}).ptcSubjects || []).map(lc) : null;
@@ -1421,7 +1425,7 @@ function ptcStudents(g) {
   // A missing Type I subject is still listed under "Not yet entered".
   // Type comes from the Subjects list as well as the row: a class made before a type was corrected keeps the old one.
   const typeII = (r) => r.f.SubjectType === "II" || S.subjects.some((x) => x.f.Grade === g && x.f.Title === r.f.Subject && x.f.SubjectType === "II");
-  const skip = (r) => isMidterm() && (typeII(r) || (opt && opt.test(r.f.Subject || ""))) && blank(r.f.Score) && blank(r.f.Behaviour) && !(r.f.Remark || "").trim() && !r.f.Concern;
+  const skip = (r) => midMode && (typeII(r) || (opt && opt.test(r.f.Subject || ""))) && blank(r.f.Score) && blank(r.f.Behaviour) && !(r.f.Remark || "").trim() && !r.f.Concern;
   return rosterFor(g).map((st) => {
     const id = st.f.Title;
     const subj = rows.filter((r) => r.f.StudentID === id && (!core || core.includes(lc(r.f.Subject))) && !skip(r))
@@ -1435,10 +1439,11 @@ function ptcStudents(g) {
       low: scored.length >= 4 ? byScore.slice(-2).reverse() : [],
       missing: subj.filter((r) => blank(r.f.Score) || blank(r.f.Behaviour)),
       remarks: subj.filter((r) => (r.f.Remark || "").trim() && !concerns.includes(r)),
-      note: (S.comments.find((c) => c.f.StudentID === id && c.f.Grade === g)?.f.Comment || "").trim() };
+      note: (cmtPool.find((c) => c.f.StudentID === id && c.f.Grade === g)?.f.Comment || "").trim() };
   });
 }
-function ptcPage(g, d, i, n) {
+function ptcPage(g, d, i, n, useMid = false) {
+  const periodName = useMid ? "Midterm" : P().period;
   const name = d.st.CalledName || d.st.FullName;
   // Bar colour = score band (s1 best … s4); behaviour is its own text column so a low mark never looks green.
   const bands = P().scoreBands || [];
@@ -1446,14 +1451,14 @@ function ptcPage(g, d, i, n) {
   const short = (b) => (P().behaviourScale.find((x) => x.value === Number(b))?.label || "");
   const subjName = (r) => esc(subjectDisplay(r.f));
   const overall = d.avg === null ? `No marks have been entered for ${esc(name)} yet.`
-    : `${esc(name)} is averaging <b>${d.avg.toFixed(1)}%</b> across ${d.subj.filter((r) => !blank(r.f.Score)).length} subjects at ${esc(P().period.toLowerCase())}.`
+    : `${esc(name)} is averaging <b>${d.avg.toFixed(1)}%</b> across ${d.subj.filter((r) => !blank(r.f.Score)).length} subjects at ${esc(periodName.toLowerCase())}.`
       + (d.top.length ? ` Strongest: ${d.top.map((r) => `${subjName(r)} (${r.f.Score}%)`).join(", ")}.` : "")
       + (d.low.length ? ` Most room to grow: ${d.low.map((r) => `${subjName(r)} (${r.f.Score}%)`).join(", ")}.` : "")
       + (d.concerns.length ? ` ${d.concerns.length} subject${d.concerns.length > 1 ? "s" : ""} raised a behaviour concern.` : "");
   return `
   <section class="ptc-page">
     <header class="ptc-head">
-      <span>WZFS · ${esc(g)} – ${esc(advisorName(g))} · Parent-Teacher Conference · ${esc(P().period)} ${esc(P().semester)} ${esc(P().academicYear.slice(0, 4))}</span>
+      <span>WZFS · ${esc(g)} – ${esc(advisorName(g))} · Parent-Teacher Conference · ${esc(periodName)} ${esc(P().semester)} ${esc(P().academicYear.slice(0, 4))}</span>
       <span>${d.avg === null ? "" : `Avg ${d.avg.toFixed(1)}%`}</span>
     </header>
     <div class="ptc-name">${S.photos && S.photos[d.st.Title] ? `<img class="ptc-photo" src="${esc(S.photos[d.st.Title])}" alt="">` : ""}<span>${esc(name)} <small>${esc(d.st.FullName)} · ${esc(d.st.Title)}</small></span></div>
@@ -1482,25 +1487,32 @@ function viewPtc(main) {
   const grades = viewGrades();
   if (!S.advGrade || !grades.includes(S.advGrade)) S.advGrade = grades[0] || "";
   const g = S.advGrade;
-  const all = ptcStudents(g);
+  const canToggleMid = !isMidterm();
+  const useMid = canToggleMid && S.advPeriod === "Midterm";
+  const all = ptcStudents(g, useMid);
   const pick = S.ptcStudent && all.some((d) => d.st.Title === S.ptcStudent) ? S.ptcStudent : "";
   const list = pick ? all.filter((d) => d.st.Title === pick) : all;
   const flagged = all.filter((d) => d.concerns.length).length;
   main.innerHTML = `
     <div class="no-print">
       <p><a href="#" id="back">← Advisor view</a></p>
-      <h1>${isMidterm() ? "PTC sheets" : "Student summaries"}</h1>
+      <h1>${useMid ? "Midterm PTC sheets" : isMidterm() ? "PTC sheets" : "Student summaries"}</h1>
       <p class="lede">One page per bobae for parent meetings, built from what subject teachers entered. <b>Not an official report</b>: it's marked confidential and isn't sent home.</p>
-      <div class="row" style="margin-bottom:12px">
+      <div class="row" style="margin-bottom:12px; align-items:flex-end">
         <label style="max-width:160px"><span>Grade</span><select id="ptcGrade">${grades.map((x) => `<option ${x === g ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+        ${canToggleMid ? `<div style="padding-bottom:2px"><div class="flow-seg" role="tablist" aria-label="Sheet period">
+          <button type="button" role="tab" data-ptcp="Final" aria-selected="${!useMid}">Final summaries</button>
+          <button type="button" role="tab" data-ptcp="Midterm" aria-selected="${useMid}">Midterm PTC sheets</button>
+        </div></div>` : ""}
         <label style="max-width:280px"><span>Bobae</span><select id="ptcStu"><option value="">All (${all.length})</option>${all.map((d) => `<option value="${esc(d.st.Title)}" ${d.st.Title === pick ? "selected" : ""}>${esc(d.st.CalledName || d.st.FullName)}${d.concerns.length ? " ⚑" : ""}</option>`).join("")}</select></label>
         <button class="btn primary" id="ptcPrint">🖨 Print ${pick ? "this sheet" : `all ${list.length}`}</button>
         <span class="small muted" style="padding-bottom:8px">${flagged} with concerns · Print → "Save as PDF" for a file · A4 portrait</span>
       </div>
     </div>
-    <div class="ptc-wrap">${list.map((d, i) => ptcPage(g, d, i + 1, list.length)).join("") || `<p class="muted">No bobaes in ${esc(g)}.</p>`}</div>`;
+    <div class="ptc-wrap">${list.map((d, i) => ptcPage(g, d, i + 1, list.length, useMid)).join("") || `<p class="muted">No bobaes in ${esc(g)}.</p>`}</div>`;
   $("#back").onclick = (e) => { e.preventDefault(); go("advisor"); };
   $("#ptcGrade").onchange = (e) => { S.advGrade = e.target.value; S.ptcStudent = ""; render(); };
+  $$("[data-ptcp]", main).forEach((b) => (b.onclick = () => { S.advPeriod = b.dataset.ptcp === "Midterm" ? "Midterm" : ""; render(); }));
   $("#ptcStu").onchange = (e) => { S.ptcStudent = e.target.value; render(); };
   $("#ptcPrint").onclick = () => window.print();
 }
@@ -1609,6 +1621,10 @@ function viewAwards(main) {
         <label style="margin-top:8px"><span>Award <span class="muted">(labelled Fall, Spring or All year)</span></span><select id="awName" ${F.cat ? "" : "disabled"}>${awardOptions(F.cat, F.id)}</select></label>
         <div id="awCriteria" class="small" style="margin-top:6px"></div>
         <label style="margin-top:8px" id="awTitleWrap" hidden><span>Award title for your subject, in your own words (e.g. ICT: Coding Champion)</span><input id="awTitle" maxlength="120" value="${esc(F.title || "")}"></label>
+        <div id="awSubjWrap" hidden style="margin-top:8px">
+          <label><span>Subject / area (for Teacher Assistant)</span><select id="awSubj"></select></label>
+          <label id="awSubjOtherWrap" hidden style="margin-top:6px"><span>Type subject or area</span><input id="awSubjOther" maxlength="60" placeholder="e.g. Art, Chinese, Robotics" value="${esc(F.subjOther || "")}"></label>
+        </div>
         <label style="margin-top:8px" id="awMonthWrap" hidden><span>Month</span><select id="awMonth">${MONTHS.map((m) => `<option ${m === (F.month || MONTHS[new Date().getMonth()]) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
         <label style="margin-top:8px"><span>Certificate type</span><select id="awType">${P().certificateTypes.map((t) => `<option ${t === F.type ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
         <label style="margin-top:8px"><span id="awPointsLabel">Service points (optional). A number like 16, or Gold / Silver / Bronze. Leave blank for a certificate.</span><input id="awPoints" maxlength="20" value="${esc(F.points || "")}"></label>
@@ -1630,11 +1646,24 @@ function viewAwards(main) {
         ${!visible.length ? `<tr><td colspan="9" class="muted">None yet.</td></tr>` : ""}
       </tbody></table></div>`;
   const current = () => S.catalogue.find((x) => x.id === $("#awName").value);
+  const askSubject = (c) => Boolean(c && /^teach(er|ing)\s+assistant(?:\s*\((?:subject|general|all subjects?)\))?$/i.test(String(c.f.Title || "").trim()));
+  const taSubjects = (() => {
+    const base = ["Art", "Biology", "Business", "Chemistry", "Chinese", "Computer Science", "Drama", "Economics", "English", "Geography", "History", "ICT", "Library", "Mathematics", "Music", "PE", "Physics", "Science", "Social Studies"];
+    const fromSchool = (S.subjects || []).filter((s) => s.f.PrintsOnCard !== false && s.f.Title && !/^elective/i.test(s.f.Title))
+      .map((s) => String(s.f.Title).replace(/^(IGCSE|AS|A2|A[- ]?Level)\s+/i, "").trim()).filter(Boolean);
+    return [...new Set([...base, ...fromSchool])].sort((a, b) => a.localeCompare(b));
+  })();
+  const subjSel = $("#awSubj");
+  subjSel.innerHTML = `<option value="">Choose subject…</option>${taSubjects.map((s) => `<option value="${esc(s)}" ${s === F.subj ? "selected" : ""}>${esc(s)}</option>`).join("")}<option value="__other__" ${F.subj === "__other__" ? "selected" : ""}>Other (type below)…</option>`;
+  const pickedSubj = () => (subjSel.value === "__other__" ? $("#awSubjOther").value.replace(/\s+/g, " ").trim() : subjSel.value);
   const updSel = () => {
     const n = S.awSel.size, c = current();
     const names = [...S.awSel].map((id) => studentById(id)?.f.CalledName || id);
     $("#awSelText").textContent = n ? `${n} selected: ${names.slice(0, 6).join(", ")}${n > 6 ? "…" : ""}` : "No students selected yet.";
     $("#awTitleWrap").hidden = !(c && c.f.CustomTitle);
+    const needSubj = askSubject(c);
+    $("#awSubjWrap").hidden = !needSubj;
+    $("#awSubjOtherWrap").hidden = !(needSubj && subjSel.value === "__other__");
     $("#awMonthWrap").hidden = !(c && c.f.AskMonth);
     const isPoints = c && c.f.CertificateType === "Service Points";
     $("#awPointsLabel").textContent = isPoints ? "Service points (required): a number like 16, or Gold / Silver / Bronze." : "Service points (optional). A number like 16, or Gold / Silver / Bronze. Leave blank for a certificate.";
@@ -1642,12 +1671,12 @@ function viewAwards(main) {
     $("#awCriteria").innerHTML = (c && c.f.Criteria ? notice("", `<b>Criteria:</b> ${esc(c.f.Criteria)}`) : "")
       + (blocked.length ? notice("warn", `<b>Advisors only.</b> Only the ${blocked.map(esc).join(" / ")} advisor or co-advisor can give this award. Please pass the name to them.`)
         : advisorOnly(c) ? `<p class="small muted">Advisors only: you're the advisor for this grade.</p>` : "");
-    const ready = n && c && !blocked.length && (!c.f.CustomTitle || $("#awTitle").value.trim()) && (!isPoints || $("#awPoints").value.trim());
+    const ready = n && c && !blocked.length && (!c.f.CustomTitle || $("#awTitle").value.trim()) && (!needSubj || pickedSubj()) && (!isPoints || $("#awPoints").value.trim());
     $("#awSave").disabled = !ready;
   };
   const remember = () => Object.assign(S.awForm, { cat: $("#awCat").value, id: $("#awName").value, type: $("#awType").value, points: $("#awPoints").value,
-    date: $("#awDate").value, month: $("#awMonth").value, title: $("#awTitle").value, detail: $("#awDetail").value, noPrint: $("#awNoPrint").checked });
-  ["#awType", "#awPoints", "#awDate", "#awMonth", "#awTitle", "#awDetail", "#awNoPrint"].forEach((s) => ($(s).oninput = $(s).onchange = () => { remember(); updSel(); }));
+    date: $("#awDate").value, month: $("#awMonth").value, title: $("#awTitle").value, subj: $("#awSubj").value, subjOther: $("#awSubjOther").value, detail: $("#awDetail").value, noPrint: $("#awNoPrint").checked });
+  ["#awType", "#awPoints", "#awDate", "#awMonth", "#awTitle", "#awSubj", "#awSubjOther", "#awDetail", "#awNoPrint"].forEach((s) => ($(s).oninput = $(s).onchange = () => { remember(); updSel(); }));
   $("#awGrade").onchange = (e) => { S.awGrade = e.target.value; S.awSel.clear(); render(); };
   const search = $("#awSearch");
   search.oninput = () => { S.awSearch = search.value; const pos = search.selectionStart; render(); const s2 = $("#awSearch"); s2.focus(); s2.setSelectionRange(pos, pos); };
@@ -1664,22 +1693,28 @@ function viewAwards(main) {
   nm.onchange = () => {
     const c = current();
     if (c && P().certificateTypes.includes(c.f.CertificateType)) ty.value = c.f.CertificateType;
+    if (askSubject(c) && !subjSel.value && /library/i.test(c.f.Category || "")) subjSel.value = "Library";
     remember(); updSel();
   };
   $("#awSave").onclick = async () => {
     const c = current(); if (!c) return;
     if ([...S.awSel].some((id) => !mayGive(c, studentById(id)?.f.Grade))) return flash("warn", "This award can only be given by the bobae's advisor or co-advisor.");
     if (!mayGiveCat(c.f.Category)) return flash("warn", `${c.f.Category} can only be given by ${catGivers(c.f.Category).map(nameOf).join(", ")}.`);
-    // What prints on the report card: the teacher's own title, or "Award – Month", or the catalogue name.
+    // What prints on the report card: the teacher's own title, "Teacher Assistant – Subject", "Award – Month", or the catalogue name.
     // Midterm awards are marked "(Midterm)" so they're told apart from the Final ones (unless the name already says so).
-    const awardName = (c.f.CustomTitle ? $("#awTitle").value.replace(/\s+/g, " ").trim() : c.f.AskMonth ? `${c.f.Title} – ${$("#awMonth").value}` : c.f.Title)
+    const cleanBaseTitle = String(c.f.Title || "").replace(/\s*\((?:subject|general|all subjects?)\)\s*$/i, "").trim();
+    const awardName = (c.f.CustomTitle
+      ? $("#awTitle").value.replace(/\s+/g, " ").trim()
+      : askSubject(c)
+        ? `${cleanBaseTitle} – ${pickedSubj()}`
+        : c.f.AskMonth ? `${c.f.Title} – ${$("#awMonth").value}` : c.f.Title)
       + (isMidterm() && !periodTagged(c) ? " (Midterm)" : "");
     const ids = [...S.awSel];
     // Duplicate check across all teachers: same bobae, same award this semester (ignoring the "(Midterm)" tag).
     const base = (n) => lc(n).replace(/\s*\(midterm\)\s*$/, "");
     const dupes = ids.map((id) => [id, S.awards.find((a) => a.f.StudentID === id && base(a.f.AwardName) === base(awardName))]).filter(([, a]) => a);
     if (dupes.length && !confirm(`Already given this semester:\n${dupes.slice(0, 8).map(([id, a]) => `• ${studentById(id)?.f.CalledName || id}: "${a.f.AwardName}" by ${a.by === S.me ? "you" : a.byName || a.f.AwardedBy}`).join("\n")}${dupes.length > 8 ? "\n…" : ""}\n\nGive it again anyway?`)) return;
-    if (c.f.CustomTitle) {
+    if (c.f.CustomTitle && c.f.CertificateType !== "Service Points") {
       const mine = S.awards.filter((a) => a.by === S.me && a.f.Category === c.f.Category && !S.catalogue.some((x) => x.f.Title === a.f.AwardName && !x.f.CustomTitle));
       if (mine.length + ids.length > 1 && !confirm(`Each teacher gives only ONE Teacher Award per semester, for one subject. You have already given ${mine.length} this semester. Save anyway?`)) return;
     }
@@ -2076,9 +2111,10 @@ function viewSetup(main) {
       <div id="mgSubjects"></div>
       <div id="mgPlanned"></div>
       <h3 style="margin-top:16px">Award catalogue</h3>
-      <div class="row" style="margin-bottom:8px">
+      <div class="row" style="margin-bottom:8px; align-items:flex-end">
         <label style="max-width:260px"><span>Category</span><select id="mcCat"></select></label>
         <label style="flex:1;min-width:180px"><span>Find</span><input id="mcFind" placeholder="Award name"></label>
+        <button type="button" class="btn danger" id="mcDelCat" hidden>Remove category</button>
       </div>
       <div id="mgAwards"></div>
     </div>
@@ -2424,42 +2460,263 @@ function bindYearTools() {
   const all = S.catalogueAll || [];
   const cats = [...new Set(all.map((c) => c.f.Category).filter(Boolean))].sort();
   $("#mcCat").innerHTML = `<option value="">All categories (${all.length})</option>` + cats.map((c) => `<option ${c === S.mcCat ? "selected" : ""}>${esc(c)}</option>`).join("");
+
+  const auditCatalogue = () => {
+    const active = (S.catalogueAll || []).filter((c) => c.f.Active !== false);
+    const normTitle = (s) => lc(s).replace(/[–—-]+/g, " ").replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, " ").trim();
+    const stop = new Set(["award", "awards", "certificate", "of", "the", "for", "in", "and", "student", "students", "school", "service", "point", "points"]);
+    const wordsOf = (s) => normTitle(s).split(" ").filter((w) => w.length > 1 && !stop.has(w)).map((w) => w.replace(/(ies)$/, "y").replace(/(s)$/, ""));
+    const tagOf = (s) => {
+      const t = lc(s);
+      const parts = [];
+      for (const rx of [/\b(midterm|finals?|fall|spring)\b/g, /\b(1st|2nd|3rd|first|second|third|gold|silver|bronze|honours?|high honours?)\b/g, /\b(primary|secondary|middle|high school|elementary|g\d+|grade\s*\d+)\b/g]) {
+        const m = t.match(rx);
+        if (m) parts.push(...m);
+      }
+      return [...new Set(parts)].sort().join("|");
+    };
+    const editDist = (a, b) => {
+      if (Math.abs(a.length - b.length) > 2) return 9;
+      const m = a.length, n = b.length;
+      const dp = Array.from({ length: m + 1 }, (_, i) => [i]);
+      for (let j = 1; j <= n; j++) dp[0][j] = j;
+      for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+          dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        }
+      }
+      return dp[m][n];
+    };
+    const usedCount = (c) => S.awards.filter((a) => lc(a.f.AwardName) === lc(c.f.Title) || lc(a.f.AwardName).startsWith(lc(c.f.Title) + " –")).length;
+
+    // 1. Exact duplicates among active awards (same normalized title, same or different category)
+    const byNorm = new Map();
+    for (const c of active) {
+      const k = normTitle(c.f.Title);
+      if (!k) continue;
+      (byNorm.get(k) || (byNorm.set(k, []), byNorm.get(k))).push(c);
+    }
+    const exact = [...byNorm.values()].filter((g) => g.length > 1);
+
+    const splitVariant = (s) => {
+      const mPar = /^(.*?)\s*\(([^)]+)\)\s*$/.exec(String(s || "").trim());
+      if (mPar) return [normTitle(mPar[1]), normTitle(mPar[2])];
+      const mSep = /^(.*?)\s*(?:[:–—]|\s-\s)\s*(.+)$/.exec(String(s || "").trim());
+      if (mSep) return [normTitle(mSep[1]), normTitle(mSep[2])];
+      return [normTitle(s), ""];
+    };
+    // 2. Very similar / possibly repeating pairs among active awards (excluding exact duplicates and intentional variant series)
+    const exactIds = new Set(exact.flat().map((c) => c.id));
+    const similar = [];
+    for (let i = 0; i < active.length; i++) {
+      const a = active[i], na = normTitle(a.f.Title), wa = new Set(wordsOf(a.f.Title)), ta = tagOf(a.f.Title);
+      const [baseA, qualA] = splitVariant(a.f.Title);
+      if (!na) continue;
+      for (let j = i + 1; j < active.length; j++) {
+        const b = active[j], nb = normTitle(b.f.Title);
+        if (!nb || na === nb) continue;
+        if (exactIds.has(a.id) && exactIds.has(b.id) && na === nb) continue;
+        const tb = tagOf(b.f.Title);
+        if (ta !== tb) continue; // skip intentional Midterm vs Final, 1st vs 2nd, Primary vs Secondary
+        // Skip intentional series with distinct qualifiers like "Core Value Award of the Month (Respect)" vs "(Wisdom)"
+        const [baseB, qualB] = splitVariant(b.f.Title);
+        if (qualA && qualB && baseA === baseB && qualA !== qualB && editDist(qualA, qualB) > 2) continue;
+        const wb = new Set(wordsOf(b.f.Title));
+        const inter = [...wa].filter((w) => wb.has(w)).length;
+        const union = new Set([...wa, ...wb]).size;
+        const jacc = union ? inter / union : 0;
+        const contained = Math.min(na.length, nb.length) >= 6 && (na.includes(nb) || nb.includes(na));
+        const closeTypo = Math.min(na.length, nb.length) >= 6 && editDist(na, nb) <= 2;
+        if (closeTypo || (inter >= 2 && jacc >= 0.72) || (contained && inter >= 1)) {
+          similar.push({ a, b, reason: closeTypo ? "Near-identical spelling" : contained ? "One title contains the other" : "Very similar wording" });
+        }
+      }
+    }
+
+    // 3. All active Service Points or Assistant-related awards
+    const serviceList = active.filter((c) => c.f.CertificateType === "Service Points" || /service|assistant|helper/i.test(`${c.f.Category || ""} ${c.f.Title || ""}`));
+    return { activeCount: active.length, exact, similar, serviceList, usedCount };
+  };
+
   const drawAwards = () => {
+    const allNow = S.catalogueAll || [];
+    const catsNow = [...new Set(allNow.map((c) => c.f.Category).filter(Boolean))].sort();
+    if (S.mcCat && !catsNow.includes(S.mcCat)) S.mcCat = "";
+    $("#mcCat").innerHTML = `<option value="">All categories (${allNow.length})</option>` + catsNow.map((c) => `<option ${c === S.mcCat ? "selected" : ""}>${esc(c)}</option>`).join("");
+    const delCatBtn = $("#mcDelCat");
+    if (delCatBtn) {
+      const catCount = S.mcCat ? allNow.filter((c) => c.f.Category === S.mcCat).length : 0;
+      delCatBtn.hidden = !S.mcCat || !catCount;
+      delCatBtn.textContent = `Remove "${S.mcCat}" (${catCount})`;
+    }
+
     const q = lc($("#mcFind").value);
-    const list = all.filter((c) => (!S.mcCat || c.f.Category === S.mcCat) && (!q || lc(c.f.Title).includes(q)));
+    const list = allNow.filter((c) => (!S.mcCat || c.f.Category === S.mcCat) && (!q || lc(c.f.Title).includes(q)));
+    const aud = auditCatalogue();
+    const hiddenItems = allNow.filter((c) => c.f.Active === false);
+    const hasGeneralTA = allNow.some((c) => c.f.Active !== false && /^teach(er|ing)\s+assistant(?:\s*\((?:subject|general|all subjects?)\))?$/i.test(String(c.f.Title || "").trim()) && !/library/i.test(c.f.Category || ""));
+    const defaultServiceCat = catsNow.find((c) => /service/i.test(c)) || "Service Points";
+
+    const rowMeta = (c) => {
+      const used = aud.usedCount(c);
+      return `<b>${esc(c.f.Title)}</b> <span class="muted">· ${esc(c.f.Category || "No category")} · ${esc(c.f.CertificateType || "—")} · ${seasonLabel(c.f.Season)}${used ? ` · given ${used}× this sem` : ""}</span>`;
+    };
+    const auditHtml = `
+      <details id="audBox" style="margin:0 0 12px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${aud.exact.length ? "open" : ""}>
+        <summary style="cursor:pointer; font-weight:600">
+          Duplicate check: ${aud.exact.length ? `<span style="color:var(--warn)">${aud.exact.length} exact duplicate group(s)</span>` : "0 exact duplicates"} <span class="small muted">(${aud.activeCount} active${hiddenItems.length ? `, ${hiddenItems.length} hidden` : ""})</span>
+        </summary>
+        <div style="margin-top:10px">
+          <div class="row" style="gap:8px; margin-bottom:10px; align-items:center">
+            <button type="button" class="btn small" id="copyAud">Copy audit report</button>
+            <button type="button" class="btn small" id="closeAudAll">Close all</button>
+            <span class="small muted" id="copyAudMsg">Removing or hiding catalogue items never deletes awards already given to students.</span>
+          </div>
+          ${aud.exact.length ? `<div class="small" style="margin-bottom:10px"><b>Exact duplicates (same title):</b>
+            <ul style="margin:4px 0 0; padding-left:18px">${aud.exact.map((grp) => `<li style="margin-bottom:6px">${grp.map((c) => `<div>${rowMeta(c)} <button type="button" class="btn small" data-aud-hide="${c.id}" style="padding:1px 7px;margin-left:6px">Hide</button> <button type="button" class="btn small danger" data-cat-del="${c.id}" style="padding:1px 7px">Remove</button></div>`).join("")}</li>`).join("")}</ul>
+          </div>` : `<p class="small muted" style="margin:0 0 8px">No exact duplicate titles among active awards.</p>`}
+          ${aud.similar.length ? `<details class="small" style="margin-bottom:8px"><summary style="cursor:pointer" class="muted">Optional: ${aud.similar.length} similar-wording pair(s) (open only if needed)</summary>
+            <ul style="margin:6px 0 0; padding-left:18px">${aud.similar.slice(0, 40).map((pair) => `<li style="margin-bottom:6px">
+              <div class="muted">${esc(pair.reason)}:</div>
+              <div>1) ${rowMeta(pair.a)} <button type="button" class="btn small" data-aud-hide="${pair.a.id}" style="padding:1px 7px;margin-left:6px">Hide</button></div>
+              <div>2) ${rowMeta(pair.b)} <button type="button" class="btn small" data-aud-hide="${pair.b.id}" style="padding:1px 7px;margin-left:6px">Hide</button></div>
+            </li>`).join("")}${aud.similar.length > 40 ? `<li class="muted">…and ${aud.similar.length - 40} more.</li>` : ""}</ul>
+          </details>` : ""}
+          ${hiddenItems.length ? `<details class="small" style="margin-bottom:8px"><summary style="cursor:pointer" class="muted">Hidden awards (${hiddenItems.length})</summary>
+            <ul style="margin:6px 0 0; padding-left:18px">${hiddenItems.map((c) => `<li>${rowMeta(c)} <button type="button" class="btn small" data-aud-show="${c.id}" style="padding:1px 7px;margin-left:6px">Show again</button> <button type="button" class="btn small danger" data-cat-del="${c.id}" style="padding:1px 7px">Remove</button></li>`).join("")}</ul>
+          </details>` : ""}
+          <details class="small"><summary style="cursor:pointer" class="muted">Current Service Points &amp; Assistant awards (${aud.serviceList.length})</summary>
+            <ul style="margin:6px 0 0; padding-left:18px">${aud.serviceList.map((c) => `<li>${rowMeta(c)}</li>`).join("") || `<li class="muted">None found.</li>`}</ul>
+          </details>
+        </div>
+      </details>`;
+
+    const taBanner = !hasGeneralTA ? `
+      <div class="row" style="gap:10px; align-items:center; justify-content:space-between; margin:0 0 10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)">
+        <span class="small"><b>General Teacher Assistant (all subjects):</b> add <b>Teacher Assistant</b> under <b>${esc(defaultServiceCat)}</b> so Art, Chinese, ICT and other teachers can pick their subject and give Service Points.</span>
+        <button type="button" class="btn primary small" id="addGeneralTA">+ Add Teacher Assistant (all subjects)</button>
+      </div>` : "";
+
     $("#mgAwards").innerHTML = `
-      <div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>Award</th><th>Category</th><th>Certificate type</th><th>Season</th><th>Department</th><th class="center">Advisors only</th><th class="center">Shown</th></tr></thead><tbody>
+      ${auditHtml}
+      ${taBanner}
+      <div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>Award</th><th>Category</th><th>Certificate type</th><th>Season</th><th>Department</th><th class="center">Advisors only</th><th class="center">Shown</th><th></th></tr></thead><tbody>
         ${list.map((c) => `<tr><td>${esc(c.f.Title)}</td><td class="small">${esc(c.f.Category)}</td><td class="small">${esc(c.f.CertificateType || "")}</td>
           <td><select data-season="${c.id}" style="width:100px">${["Both", "Fall", "Spring"].map((s) => `<option ${(c.f.Season || "Both") === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
           <td><select data-dept="${c.id}" style="width:110px">${CERT_DEPTS.map((d) => `<option ${(c.f.Dept || "School") === d ? "selected" : ""}>${d}</option>`).join("")}</select></td>
           <td class="center"><input type="checkbox" data-advonly="${c.id}" ${advisorOnly(c) ? "checked" : ""}></td>
-          <td class="center"><input type="checkbox" data-active="${c.id}" ${c.f.Active !== false ? "checked" : ""}></td></tr>`).join("")
-          || `<tr><td colspan="7" class="muted">Nothing matches.</td></tr>`}
+          <td class="center"><input type="checkbox" data-active="${c.id}" ${c.f.Active !== false ? "checked" : ""}></td>
+          <td><button type="button" class="btn small danger" data-cat-del="${c.id}" title="Remove from Award Catalogue">Remove</button></td></tr>`).join("")
+          || `<tr><td colspan="8" class="muted">Nothing matches.</td></tr>`}
       </tbody></table></div>
       <div class="grid" style="align-items:end">
-        <label><span>Category (pick or type a new one)</span><input id="naCat" list="naCats" value="${esc(S.mcCat || "")}"><datalist id="naCats">${cats.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></label>
-        <label><span>New award name</span><input id="naName" maxlength="160"></label>
+        <label><span>Category (pick or type a new one)</span><input id="naCat" list="naCats" value="${esc(S.mcCat || "")}"><datalist id="naCats">${catsNow.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></label>
+        <label><span>New award name</span><input id="naName" maxlength="160" placeholder="e.g. Teacher Assistant"></label>
         <label><span>Certificate type</span><select id="naType">${p.certificateTypes.map((t) => `<option>${esc(t)}</option>`).join("")}</select></label>
         <label><span>Season</span><select id="naSeason"><option>Both</option><option>Fall</option><option>Spring</option></select></label>
         <div><button class="btn" id="naAdd">Add award</button></div>
       </div>`;
     const patch = async (id, fields, undo) => {
-      try { await graph("PATCH", `${itemsUrl(L.catalogue)}/${id}/fields`, fields); Object.assign(all.find((c) => c.id === id).f, fields); S.catalogue = teacherCatalogue(); flash("ok", "Saved."); }
+      try { await graph("PATCH", `${itemsUrl(L.catalogue)}/${id}/fields`, fields); Object.assign(allNow.find((c) => c.id === id).f, fields); S.catalogue = teacherCatalogue(); flash("ok", "Saved."); }
       catch (e) { undo(); flash("error", e.message); }
     };
-    $$("[data-active]").forEach((c) => (c.onchange = () => patch(c.dataset.active, { Active: c.checked }, () => (c.checked = !c.checked))));
+    const removeCatalogueItem = async (id) => {
+      const item = allNow.find((c) => c.id === id);
+      if (!item) return;
+      const used = aud.usedCount(item);
+      if (!confirm(`Remove "${item.f.Title}" (${item.f.Category || "No category"}) from the Award Catalogue?${used ? `\n\nNote: ${used} student award(s) already given this semester will stay safe on report cards.` : ""}`)) return;
+      try {
+        await graph("DELETE", `${itemsUrl(L.catalogue)}/${id}`);
+        S.catalogueAll = allNow.filter((c) => c.id !== id);
+        S.catalogue = teacherCatalogue();
+        flash("ok", `Removed "${item.f.Title}" from the Award Catalogue.`);
+        drawAwards();
+      } catch (e) { flash("error", e.message); }
+    };
+    $$("[data-cat-del]").forEach((b) => (b.onclick = () => removeCatalogueItem(b.dataset.catDel)));
+    if (delCatBtn) delCatBtn.onclick = async () => {
+      const catName = S.mcCat;
+      const items = allNow.filter((c) => c.f.Category === catName);
+      if (!catName || !items.length) return;
+      if (!confirm(`Remove the entire category "${catName}" (${items.length} award${items.length === 1 ? "" : "s"}) from the Award Catalogue?\n\nAlready-given student awards in the Awards list are NOT deleted.`)) return;
+      delCatBtn.disabled = true;
+      try {
+        const res = await batch(items.map((c) => ({ method: "DELETE", url: `${itemsUrl(L.catalogue)}/${c.id}` })));
+        const bad = batchFailures(res);
+        const removedIds = new Set(items.filter((_, i) => res[i] && res[i].status < 300).map((c) => c.id));
+        S.catalogueAll = allNow.filter((c) => !removedIds.has(c.id));
+        S.catalogue = teacherCatalogue();
+        if (!bad.length) S.mcCat = "";
+        flash(bad.length ? "warn" : "ok", `Removed ${removedIds.size} award(s) in "${catName}"${bad.length ? ` (${bad.length} failed)` : ""}.`);
+        drawAwards();
+      } catch (e) { flash("error", e.message); delCatBtn.disabled = false; }
+    };
+    const addTaBtn = $("#addGeneralTA");
+    if (addTaBtn) addTaBtn.onclick = async () => {
+      addTaBtn.disabled = true;
+      try {
+        const it = await graph("POST", itemsUrl(L.catalogue), { fields: {
+          Title: "Teacher Assistant",
+          Category: defaultServiceCat,
+          CertificateType: "Service Points",
+          Season: "Both",
+          Criteria: "Helping a subject teacher with regular classroom tasks (choose your subject when giving points).",
+          Active: true,
+          SortOrder: Math.max(0, ...allNow.map((c) => c.f.SortOrder || 0)) + 1,
+        } });
+        S.catalogueAll.push(norm(it));
+        S.catalogue = teacherCatalogue();
+        S.mcCat = defaultServiceCat;
+        flash("ok", `Added "Teacher Assistant" under ${defaultServiceCat}. Teachers can now pick any subject when giving Service Points.`);
+        drawAwards();
+      } catch (e) { flash("error", e.message); addTaBtn.disabled = false; }
+    };
+    $$("[data-aud-hide]").forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      await patch(b.dataset.audHide, { Active: false }, () => { b.disabled = false; });
+      drawAwards();
+    }));
+    $$("[data-aud-show]").forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      await patch(b.dataset.audShow, { Active: true }, () => { b.disabled = false; });
+      drawAwards();
+    }));
+    const closeAllBtn = $("#closeAudAll");
+    if (closeAllBtn) closeAllBtn.onclick = () => {
+      const box = $("#audBox");
+      if (box) { box.querySelectorAll("details").forEach((d) => (d.open = false)); box.open = false; }
+    };
+    const copyBtn = $("#copyAud");
+    if (copyBtn) copyBtn.onclick = async () => {
+      const fmt = (c) => `${c.f.Title} [${c.f.Category || "No category"} | ${c.f.CertificateType || "—"} | ${seasonLabel(c.f.Season)}${aud.usedCount(c) ? ` | given ${aud.usedCount(c)}x` : ""}]`;
+      const lines = [
+        `WZFS Award Catalogue Audit (${aud.activeCount} active awards)`,
+        "",
+        `EXACT DUPLICATES (${aud.exact.length}):`,
+        ...(aud.exact.length ? aud.exact.map((g, i) => `  ${i + 1}. ${g.map(fmt).join("  <==>  ")}`) : ["  None"]),
+        "",
+        `SIMILAR / REPEATING PAIRS (${aud.similar.length}):`,
+        ...(aud.similar.length ? aud.similar.map((p, i) => `  ${i + 1}. (${p.reason}) ${fmt(p.a)}  <==>  ${fmt(p.b)}`) : ["  None"]),
+        "",
+        `SERVICE POINTS & ASSISTANT ITEMS (${aud.serviceList.length}):`,
+        ...(aud.serviceList.length ? aud.serviceList.map((c) => `  - ${fmt(c)}`) : ["  None"]),
+      ].join("\n");
+      try { await navigator.clipboard.writeText(lines); $("#copyAudMsg").textContent = "Copied to clipboard ✓"; }
+      catch (_) { $("#copyAudMsg").textContent = "Couldn't copy automatically — try selecting the text above."; }
+    };
+    $$("[data-active]").forEach((c) => (c.onchange = async () => { await patch(c.dataset.active, { Active: c.checked }, () => (c.checked = !c.checked)); drawAwards(); }));
     $$("[data-advonly]").forEach((c) => (c.onchange = () => patch(c.dataset.advonly, { GivenBy: c.checked ? "Advisors" : "" }, () => (c.checked = !c.checked))));
     $$("[data-season]").forEach((s) => { const was = s.value; s.onchange = () => patch(s.dataset.season, { Season: s.value }, () => (s.value = was)); });
     $$("[data-dept]").forEach((s) => { const was = s.value; s.onchange = () => patch(s.dataset.dept, { Dept: s.value }, () => (s.value = was)); });
     $("#naAdd").onclick = async () => {
       const cat = $("#naCat").value.replace(/\s+/g, " ").trim(), name = $("#naName").value.replace(/\s+/g, " ").trim();
       if (!cat || !name) return flash("warn", "Give the award a category and a name.");
-      if (all.some((c) => lc(c.f.Category) === lc(cat) && lc(c.f.Title) === lc(name))) return flash("warn", `"${name}" is already in ${cat}. Tick "Shown" if it's hidden.`);
+      if (allNow.some((c) => lc(c.f.Category) === lc(cat) && lc(c.f.Title) === lc(name))) return flash("warn", `"${name}" is already in ${cat}. Tick "Shown" if it's hidden.`);
       try {
         const it = await graph("POST", itemsUrl(L.catalogue), { fields: { Title: name, Category: cat, CertificateType: $("#naType").value, Season: $("#naSeason").value, Active: true,
-          SortOrder: Math.max(0, ...all.map((c) => c.f.SortOrder || 0)) + 1 } });
-        all.push(norm(it)); S.catalogue = teacherCatalogue();
-        S.mcCat = cat; bindYearTools(); flash("ok", `Added "${name}".`);
+          SortOrder: Math.max(0, ...allNow.map((c) => c.f.SortOrder || 0)) + 1 } });
+        S.catalogueAll.push(norm(it)); S.catalogue = teacherCatalogue();
+        S.mcCat = cat; drawAwards(); flash("ok", `Added "${name}".`);
       } catch (e) { flash("error", e.message); }
     };
   };
