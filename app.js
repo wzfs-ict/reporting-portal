@@ -1451,11 +1451,12 @@ function awardCategoriesFor() {
 const periodTagged = (c) => /\((midterm|finals?)\)\s*$/i.test(c.f.Title || "");
 // Catch-up (Setup): with the toggle on, midterm-tagged awards stay visible in the Final period for late entries.
 const wrongPeriod = (c) => !P().awardCatchup && periodTagged(c) && /\(midterm\)\s*$/i.test(c.f.Title) !== isMidterm();
+const isGeneralTA = (c) => Boolean(c && /^(?:subject\s+)?teach(?:er|ing)\s+assistant(?:\s*[-–:]\s*(?:all\s+subjects?|subject|general)|\s*\((?:all\s+subjects?|subject|general)\))?$/i.test(String(c.f.Title || "").trim()));
 function awardOptions(cat, selectedId) {
   if (!cat) return `<option value="">Choose a category first</option>`;
   const rank = (c) => (c.f.Season === P().semester ? 0 : !c.f.Season || c.f.Season === "Both" ? 1 : 2);   // this semester's first
   const list = S.catalogue.filter((c) => c.f.Category === cat && !wrongPeriod(c)).sort((a, b) => rank(a) - rank(b) || (a.f.Title || "").localeCompare(b.f.Title || ""));
-  return `<option value="">Choose…</option>` + list.map((c) => `<option value="${esc(c.id)}" ${c.id === selectedId ? "selected" : ""}>${esc(c.f.Title)} · ${seasonLabel(c.f.Season)}${advisorOnly(c) ? " · advisors only" : ""}</option>`).join("");
+  return `<option value="">Choose…</option>` + list.map((c) => `<option value="${esc(c.id)}" ${c.id === selectedId ? "selected" : ""}>${esc(c.f.Title)}${isGeneralTA(c) ? " (choose subject)" : ""} · ${seasonLabel(c.f.Season)}${advisorOnly(c) ? " · advisors only" : ""}</option>`).join("");
 }
 function viewAwards(main) {
   const F = S.awForm;
@@ -1508,6 +1509,7 @@ function viewAwards(main) {
         <div id="awSubjWrap" hidden style="margin-top:8px">
           <label><span>Subject / area (for Teacher Assistant)</span><select id="awSubj"></select></label>
           <label id="awSubjOtherWrap" hidden style="margin-top:6px"><span>Type subject or area</span><input id="awSubjOther" maxlength="60" placeholder="e.g. Art, Chinese, Robotics" value="${esc(F.subjOther || "")}"></label>
+          <p class="small muted" id="awSubjPreview" style="margin:4px 0 0"></p>
         </div>
         <label style="margin-top:8px" id="awMonthWrap" hidden><span>Month</span><select id="awMonth">${MONTHS.map((m) => `<option ${m === (F.month || MONTHS[new Date().getMonth()]) ? "selected" : ""}>${m}</option>`).join("")}</select></label>
         <label style="margin-top:8px"><span>Certificate type</span><select id="awType">${P().certificateTypes.map((t) => `<option ${t === F.type ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
@@ -1530,7 +1532,7 @@ function viewAwards(main) {
         ${!visible.length ? `<tr><td colspan="9" class="muted">None yet.</td></tr>` : ""}
       </tbody></table></div>`;
   const current = () => S.catalogue.find((x) => x.id === $("#awName").value);
-  const askSubject = (c) => Boolean(c && /^teach(er|ing)\s+assistant(?:\s*\((?:subject|general|all subjects?)\))?$/i.test(String(c.f.Title || "").trim()));
+  const askSubject = (c) => isGeneralTA(c);
   const taSubjects = (() => {
     const base = ["Art", "Biology", "Business", "Chemistry", "Chinese", "Computer Science", "Drama", "Economics", "English", "Geography", "History", "ICT", "Library", "Mathematics", "Music", "PE", "Physics", "Science", "Social Studies"];
     const fromSchool = (S.subjects || []).filter((s) => s.f.PrintsOnCard !== false && s.f.Title && !/^elective/i.test(s.f.Title))
@@ -1548,6 +1550,8 @@ function viewAwards(main) {
     const needSubj = askSubject(c);
     $("#awSubjWrap").hidden = !needSubj;
     $("#awSubjOtherWrap").hidden = !(needSubj && subjSel.value === "__other__");
+    const pv = $("#awSubjPreview");
+    if (pv) pv.textContent = needSubj ? (pickedSubj() ? `Prints on report card as: Teacher Assistant – ${pickedSubj()}` : "Pick a subject above (e.g. Art, Chinese, ICT, Library).") : "";
     $("#awMonthWrap").hidden = !(c && c.f.AskMonth);
     const isPoints = c && c.f.CertificateType === "Service Points";
     $("#awPointsLabel").textContent = isPoints ? "Service points (required): a number like 16, or Gold / Silver / Bronze." : "Service points (optional). A number like 16, or Gold / Silver / Bronze. Leave blank for a certificate.";
@@ -2417,9 +2421,15 @@ function bindYearTools() {
       }
     }
 
-    // 3. All active Service Points or Assistant-related awards
-    const serviceList = active.filter((c) => c.f.CertificateType === "Service Points" || /service|assistant|helper/i.test(`${c.f.Category || ""} ${c.f.Title || ""}`));
-    return { activeCount: active.length, exact, similar, serviceList, usedCount };
+    // 3. Real Service Points items (never External Awards like DCHSS / Korean Chamber, and never regular certificates)
+    const isExternalName = (c) => /\b(dchss|dhss|korean\s+(?:chamber|consulate)|external)\b/i.test(`${c.f.Category || ""} ${c.f.Title || ""}`);
+    const wrongExternal = active.filter((c) => isExternalName(c) && c.f.CertificateType !== "External Award");
+    const serviceList = active.filter((c) =>
+      c.f.CertificateType !== "External Award"
+      && !isExternalName(c)
+      && (c.f.CertificateType === "Service Points" || /^teach(?:er|ing)\s+assistant\b/i.test(String(c.f.Title || "").trim()))
+    );
+    return { activeCount: active.length, exact, similar, serviceList, wrongExternal, usedCount };
   };
 
   const drawAwards = () => {
@@ -2438,15 +2448,44 @@ function bindYearTools() {
     const list = allNow.filter((c) => (!S.mcCat || c.f.Category === S.mcCat) && (!q || lc(c.f.Title).includes(q)));
     const aud = auditCatalogue();
     const hiddenItems = allNow.filter((c) => c.f.Active === false);
-    const hasGeneralTA = allNow.some((c) => c.f.Active !== false && /^teach(er|ing)\s+assistant(?:\s*\((?:subject|general|all subjects?)\))?$/i.test(String(c.f.Title || "").trim()) && !/library/i.test(c.f.Category || ""));
-    const defaultServiceCat = catsNow.find((c) => /service/i.test(c)) || "Service Points";
+    const defaultServiceCat = catsNow.find((c) => lc(c) === "service points") || "Service Points";
+    const generalTAItem = allNow.find((c) => c.f.Active !== false && isGeneralTA(c) && !/library/i.test(c.f.Category || ""));
+    const hasGeneralTA = Boolean(generalTAItem);
+
+    // Detect grade/class-specific wording in Service Points / helper awards (e.g. "Class 11 Helper", "G10 Service", "Grade 9 Helper")
+    const suggestStandardTitle = (title) => {
+      const t = String(title || "").trim();
+      const hasGradeNum = /\b(?:class|grade|gr\.?|year)\s*\d+\b|\b[gG]\d{1,2}\b|\b\d+(?:st|nd|rd|th)\s+grade\b/i.test(t);
+      if (!hasGradeNum) return null;
+      let cleaned = t
+        .replace(/\b(?:grade|gr\.?|year)\s*\d+\b/gi, "")
+        .replace(/\b[gG]\d{1,2}\b/g, "")
+        .replace(/\b\d+(?:st|nd|rd|th)\s+grade\b/gi, "")
+        .replace(/\bclass\s*\d+\b/gi, "Class")
+        .replace(/\s*[-–/:()]\s*$/g, "")
+        .replace(/^\s*[-–/:()]\s*/g, "")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+      if (!cleaned || lc(cleaned) === lc(t)) return null;
+      return cleaned.replace(/^class\s+class\b/i, "Class");
+    };
+    const serviceToMove = aud.serviceList.filter((c) => lc(c.f.Category || "") !== lc(defaultServiceCat));
+    const gradeSpecificSvc = aud.serviceList.map((c) => ({ c, suggested: suggestStandardTitle(c.f.Title) })).filter((x) => x.suggested);
+    const standardRoles = [
+      { title: "Teacher Assistant", criteria: "Helping any subject teacher (Art, Chinese, ICT, Library, Science, etc.) with regular tasks. Pick your subject when giving points." },
+      { title: "Class Helper", criteria: "Regular homeroom or classroom support across any grade (replaces grade-specific class helper titles)." },
+      { title: "Library Helper", criteria: "Assisting with library duties, shelving, and book check-in/out." },
+      { title: "School Service", criteria: "Ongoing service supporting the school community." },
+      { title: "Event Helper", criteria: "Helping set up, run, or support a school event." },
+    ];
+    const missingStdRoles = standardRoles.filter((r) => !allNow.some((c) => c.f.Active !== false && lc(c.f.Title) === lc(r.title) && lc(c.f.Category || "") === lc(defaultServiceCat)));
 
     const rowMeta = (c) => {
       const used = aud.usedCount(c);
       return `<b>${esc(c.f.Title)}</b> <span class="muted">· ${esc(c.f.Category || "No category")} · ${esc(c.f.CertificateType || "—")} · ${seasonLabel(c.f.Season)}${used ? ` · given ${used}× this sem` : ""}</span>`;
     };
     const auditHtml = `
-      <details id="audBox" style="margin:0 0 12px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${aud.exact.length ? "open" : ""}>
+      <details id="audBox" style="margin:0 0 10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${aud.exact.length ? "open" : ""}>
         <summary style="cursor:pointer; font-weight:600">
           Duplicate check: ${aud.exact.length ? `<span style="color:var(--warn)">${aud.exact.length} exact duplicate group(s)</span>` : "0 exact duplicates"} <span class="small muted">(${aud.activeCount} active${hiddenItems.length ? `, ${hiddenItems.length} hidden` : ""})</span>
         </summary>
@@ -2469,32 +2508,84 @@ function bindYearTools() {
           ${hiddenItems.length ? `<details class="small" style="margin-bottom:8px"><summary style="cursor:pointer" class="muted">Hidden awards (${hiddenItems.length})</summary>
             <ul style="margin:6px 0 0; padding-left:18px">${hiddenItems.map((c) => `<li>${rowMeta(c)} <button type="button" class="btn small" data-aud-show="${c.id}" style="padding:1px 7px;margin-left:6px">Show again</button> <button type="button" class="btn small danger" data-cat-del="${c.id}" style="padding:1px 7px">Remove</button></li>`).join("")}</ul>
           </details>` : ""}
-          <details class="small"><summary style="cursor:pointer" class="muted">Current Service Points &amp; Assistant awards (${aud.serviceList.length})</summary>
-            <ul style="margin:6px 0 0; padding-left:18px">${aud.serviceList.map((c) => `<li>${rowMeta(c)}</li>`).join("") || `<li class="muted">None found.</li>`}</ul>
-          </details>
         </div>
       </details>`;
 
-    const taBanner = !hasGeneralTA ? `
-      <div class="row" style="gap:10px; align-items:center; justify-content:space-between; margin:0 0 10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)">
-        <span class="small"><b>General Teacher Assistant (all subjects):</b> add <b>Teacher Assistant</b> under <b>${esc(defaultServiceCat)}</b> so Art, Chinese, ICT and other teachers can pick their subject and give Service Points.</span>
-        <button type="button" class="btn primary small" id="addGeneralTA">+ Add Teacher Assistant (all subjects)</button>
-      </div>` : "";
+    const serviceBoxHtml = `
+      <details id="svcStdBox" style="margin:0 0 12px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${!hasGeneralTA || aud.wrongExternal.length ? "open" : ""}>
+        <summary style="cursor:pointer; font-weight:600">
+          Standardise Service Points &amp; Teacher Assistant
+          <span class="small muted">(${aud.serviceList.length} Service Points item${aud.serviceList.length === 1 ? "" : "s"}${aud.wrongExternal.length ? ` · ${aud.wrongExternal.length} external award(s) mis-tagged` : ""}${gradeSpecificSvc.length ? ` · ${gradeSpecificSvc.length} grade-specific` : ""})</span>
+        </summary>
+        <div style="margin-top:10px">
+          ${hasGeneralTA
+            ? `<div class="notice ok small" style="margin:0 0 10px"><b>Teacher Assistant (all subjects) is active ✓</b> — Teachers go to <b>Awards → Category: ${esc(generalTAItem.f.Category)} → Award: ${esc(generalTAItem.f.Title)} (choose subject)</b>, and the <b>Subject / area</b> dropdown (Art, Chinese, ICT, Library, etc.) appears right underneath.</div>`
+            : `<div class="row" style="gap:10px; align-items:center; justify-content:space-between; margin:0 0 10px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface)">
+                <span class="small"><b>Step 1 · Add Teacher Assistant (all subjects):</b> adds <b>Teacher Assistant</b> under <b>${esc(defaultServiceCat)}</b> so Art, Chinese, ICT, Library &amp; other teachers get a Subject dropdown automatically.</span>
+                <button type="button" class="btn primary small" id="addGeneralTA">+ Add Teacher Assistant (all subjects)</button>
+              </div>`}
+
+          ${aud.wrongExternal.length ? `
+            <div class="notice warn small" style="margin:0 0 10px">
+              <b>External awards not tagged as "External Award" (${aud.wrongExternal.length}):</b> DCHSS / Korean Chamber awards are external (not Service Points).
+              <ul style="margin:4px 0 0; padding-left:18px">${aud.wrongExternal.map((c) => `<li style="margin-bottom:4px">${rowMeta(c)}
+                <button type="button" class="btn small" data-fix-ext="${c.id}" style="padding:1px 7px;margin-left:6px">Set type → External Award</button>
+              </li>`).join("")}</ul>
+            </div>` : ""}
+
+          ${gradeSpecificSvc.length ? `
+            <div class="small" style="margin-bottom:10px">
+              <b>Grade/class-specific Service Points titles (${gradeSpecificSvc.length}) — student grades are already saved automatically (keeps each item's existing category):</b>
+              <ul style="margin:4px 0 0; padding-left:18px">${gradeSpecificSvc.map(({ c, suggested }) => {
+                const dupExists = allNow.some((x) => x.id !== c.id && x.f.Active !== false && lc(x.f.Title) === lc(suggested) && lc(x.f.Category || "") === lc(c.f.Category || ""));
+                return `<li style="margin-bottom:4px">${rowMeta(c)} → suggested: <b>${esc(suggested)}</b> <span class="muted">(keeps "${esc(c.f.Category || defaultServiceCat)}")</span>
+                  ${dupExists
+                    ? `<button type="button" class="btn small danger" data-cat-del="${c.id}" style="padding:1px 7px;margin-left:6px">Remove (already in ${esc(c.f.Category || defaultServiceCat)})</button>`
+                    : `<button type="button" class="btn small" data-svc-std="${c.id}" data-svc-name="${esc(suggested)}" style="padding:1px 7px;margin-left:6px">Rename to "${esc(suggested)}"</button>`}
+                </li>`;
+              }).join("")}</ul>
+            </div>` : ""}
+
+          ${serviceToMove.length ? `
+            <details class="small" style="margin-bottom:10px">
+              <summary style="cursor:pointer" class="muted">Service Points items currently in other categories (${serviceToMove.length}) — categories like Class Officers or Student Council can stay as they are</summary>
+              <ul style="margin:6px 0 0; padding-left:18px">${serviceToMove.map((c) => `<li style="margin-bottom:4px">${rowMeta(c)}
+                <button type="button" class="btn small" data-svc-move="${c.id}" style="padding:1px 7px;margin-left:6px">Move to ${esc(defaultServiceCat)}</button>
+                <button type="button" class="btn small danger" data-cat-del="${c.id}" style="padding:1px 7px">Remove</button>
+              </li>`).join("")}</ul>
+            </details>` : ""}
+
+          ${missingStdRoles.length ? `
+            <div class="small">
+              <b>Quick-add standard "${esc(defaultServiceCat)}" roles:</b>
+              <div class="row" style="gap:6px; margin-top:6px; flex-wrap:wrap">
+                ${missingStdRoles.map((r) => `<button type="button" class="btn small" data-std-add="${esc(r.title)}" data-std-crit="${esc(r.criteria)}">+ ${esc(r.title)}</button>`).join("")}
+              </div>
+            </div>` : `<p class="small muted" style="margin:0">All standard Service Points roles are in place under <b>${esc(defaultServiceCat)}</b>.</p>`}
+        </div>
+      </details>`;
+
+    const catDatalist = `<datalist id="mcCatList">${[...new Set([defaultServiceCat, ...catsNow])].sort().map((c) => `<option value="${esc(c)}">`).join("")}</datalist>`;
 
     $("#mgAwards").innerHTML = `
+      ${catDatalist}
       ${auditHtml}
-      ${taBanner}
-      <div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>Award</th><th>Category</th><th>Certificate type</th><th>Season</th><th>Department</th><th class="center">Advisors only</th><th class="center">Shown</th><th></th></tr></thead><tbody>
-        ${list.map((c) => `<tr><td>${esc(c.f.Title)}</td><td class="small">${esc(c.f.Category)}</td><td class="small">${esc(c.f.CertificateType || "")}</td>
-          <td><select data-season="${c.id}" style="width:100px">${["Both", "Fall", "Spring"].map((s) => `<option ${(c.f.Season || "Both") === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
-          <td><select data-dept="${c.id}" style="width:110px">${CERT_DEPTS.map((d) => `<option ${(c.f.Dept || "School") === d ? "selected" : ""}>${d}</option>`).join("")}</select></td>
+      ${serviceBoxHtml}
+      <p class="small muted" style="margin:0 0 6px">Tip: You can rename any award, move it to another category (such as <b>${esc(defaultServiceCat)}</b>), or change its certificate type directly in the table below.</p>
+      <div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>Award (editable)</th><th>Category (editable)</th><th>Certificate type</th><th>Season</th><th>Department</th><th class="center">Advisors only</th><th class="center">Shown</th><th></th></tr></thead><tbody>
+        ${list.map((c) => `<tr>
+          <td><input type="text" data-title="${c.id}" value="${esc(c.f.Title || "")}" style="min-width:170px"></td>
+          <td><input type="text" list="mcCatList" data-cat="${c.id}" value="${esc(c.f.Category || "")}" style="min-width:135px"></td>
+          <td><select data-ctype="${c.id}" style="min-width:155px">${p.certificateTypes.map((t) => `<option ${c.f.CertificateType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></td>
+          <td><select data-season="${c.id}" style="width:92px">${["Both", "Fall", "Spring"].map((s) => `<option ${(c.f.Season || "Both") === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
+          <td><select data-dept="${c.id}" style="width:105px">${CERT_DEPTS.map((d) => `<option ${(c.f.Dept || "School") === d ? "selected" : ""}>${d}</option>`).join("")}</select></td>
           <td class="center"><input type="checkbox" data-advonly="${c.id}" ${advisorOnly(c) ? "checked" : ""}></td>
           <td class="center"><input type="checkbox" data-active="${c.id}" ${c.f.Active !== false ? "checked" : ""}></td>
           <td><button type="button" class="btn small danger" data-cat-del="${c.id}" title="Remove from Award Catalogue">Remove</button></td></tr>`).join("")
           || `<tr><td colspan="8" class="muted">Nothing matches.</td></tr>`}
       </tbody></table></div>
       <div class="grid" style="align-items:end">
-        <label><span>Category (pick or type a new one)</span><input id="naCat" list="naCats" value="${esc(S.mcCat || "")}"><datalist id="naCats">${catsNow.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></label>
+        <label><span>Category (pick or type a new one)</span><input id="naCat" list="mcCatList" value="${esc(S.mcCat || "")}"></label>
         <label><span>New award name</span><input id="naName" maxlength="160" placeholder="e.g. Teacher Assistant"></label>
         <label><span>Certificate type</span><select id="naType">${p.certificateTypes.map((t) => `<option>${esc(t)}</option>`).join("")}</select></label>
         <label><span>Season</span><select id="naSeason"><option>Both</option><option>Fall</option><option>Spring</option></select></label>
@@ -2503,6 +2594,20 @@ function bindYearTools() {
     const patch = async (id, fields, undo) => {
       try { await graph("PATCH", `${itemsUrl(L.catalogue)}/${id}/fields`, fields); Object.assign(allNow.find((c) => c.id === id).f, fields); S.catalogue = teacherCatalogue(); flash("ok", "Saved."); }
       catch (e) { undo(); flash("error", e.message); }
+    };
+    const addStandardRole = async (title, criteria) => {
+      const it = await graph("POST", itemsUrl(L.catalogue), { fields: {
+        Title: title,
+        Category: defaultServiceCat,
+        CertificateType: "Service Points",
+        Season: "Both",
+        Criteria: criteria || "",
+        Active: true,
+        SortOrder: Math.max(0, ...allNow.map((c) => c.f.SortOrder || 0)) + 1,
+      } });
+      S.catalogueAll.push(norm(it));
+      S.catalogue = teacherCatalogue();
+      S.mcCat = defaultServiceCat;
     };
     const removeCatalogueItem = async (id) => {
       const item = allNow.find((c) => c.id === id);
@@ -2539,22 +2644,34 @@ function bindYearTools() {
     if (addTaBtn) addTaBtn.onclick = async () => {
       addTaBtn.disabled = true;
       try {
-        const it = await graph("POST", itemsUrl(L.catalogue), { fields: {
-          Title: "Teacher Assistant",
-          Category: defaultServiceCat,
-          CertificateType: "Service Points",
-          Season: "Both",
-          Criteria: "Helping a subject teacher with regular classroom tasks (choose your subject when giving points).",
-          Active: true,
-          SortOrder: Math.max(0, ...allNow.map((c) => c.f.SortOrder || 0)) + 1,
-        } });
-        S.catalogueAll.push(norm(it));
-        S.catalogue = teacherCatalogue();
-        S.mcCat = defaultServiceCat;
-        flash("ok", `Added "Teacher Assistant" under ${defaultServiceCat}. Teachers can now pick any subject when giving Service Points.`);
+        await addStandardRole("Teacher Assistant", "Helping any subject teacher (Art, Chinese, ICT, Library, Science, etc.) with regular tasks. Pick your subject when giving points.");
+        flash("ok", `Added "Teacher Assistant" under ${defaultServiceCat}. Teachers now go to Awards → ${defaultServiceCat} → Teacher Assistant (choose subject).`);
         drawAwards();
       } catch (e) { flash("error", e.message); addTaBtn.disabled = false; }
     };
+    $$("[data-std-add]").forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await addStandardRole(b.dataset.stdAdd, b.dataset.stdCrit);
+        flash("ok", `Added "${b.dataset.stdAdd}" under ${defaultServiceCat}.`);
+        drawAwards();
+      } catch (e) { flash("error", e.message); b.disabled = false; }
+    }));
+    $$("[data-fix-ext]").forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      await patch(b.dataset.fixExt, { CertificateType: "External Award" }, () => { b.disabled = false; });
+      drawAwards();
+    }));
+    $$("[data-svc-move]").forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      await patch(b.dataset.svcMove, { Category: defaultServiceCat, CertificateType: "Service Points" }, () => { b.disabled = false; });
+      drawAwards();
+    }));
+    $$("[data-svc-std]").forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      await patch(b.dataset.svcStd, { Title: b.dataset.svcName }, () => { b.disabled = false; });
+      drawAwards();
+    }));
     $$("[data-aud-hide]").forEach((b) => (b.onclick = async () => {
       b.disabled = true;
       await patch(b.dataset.audHide, { Active: false }, () => { b.disabled = false; });
@@ -2588,6 +2705,31 @@ function bindYearTools() {
       try { await navigator.clipboard.writeText(lines); $("#copyAudMsg").textContent = "Copied to clipboard ✓"; }
       catch (_) { $("#copyAudMsg").textContent = "Couldn't copy automatically — try selecting the text above."; }
     };
+    $$("[data-title]").forEach((inp) => {
+      const id = inp.dataset.title;
+      let was = inp.value;
+      inp.onchange = async () => {
+        const next = inp.value.replace(/\s+/g, " ").trim();
+        if (!next) { inp.value = was; return; }
+        if (next === was) return;
+        await patch(id, { Title: next }, () => { inp.value = was; });
+        was = next;
+        drawAwards();
+      };
+    });
+    $$("[data-cat]").forEach((inp) => {
+      const id = inp.dataset.cat;
+      let was = inp.value;
+      inp.onchange = async () => {
+        const next = inp.value.replace(/\s+/g, " ").trim();
+        if (!next) { inp.value = was; return; }
+        if (next === was) return;
+        await patch(id, { Category: next }, () => { inp.value = was; });
+        was = next;
+        drawAwards();
+      };
+    });
+    $$("[data-ctype]").forEach((s) => { const was = s.value; s.onchange = async () => { await patch(s.dataset.ctype, { CertificateType: s.value }, () => (s.value = was)); drawAwards(); }; });
     $$("[data-active]").forEach((c) => (c.onchange = async () => { await patch(c.dataset.active, { Active: c.checked }, () => (c.checked = !c.checked)); drawAwards(); }));
     $$("[data-advonly]").forEach((c) => (c.onchange = () => patch(c.dataset.advonly, { GivenBy: c.checked ? "Advisors" : "" }, () => (c.checked = !c.checked))));
     $$("[data-season]").forEach((s) => { const was = s.value; s.onchange = () => patch(s.dataset.season, { Season: s.value }, () => (s.value = was)); });
