@@ -69,6 +69,17 @@ function loadTranscriptStudio() {
   });
   return (trStudioLoading = trStudioLoading || once().catch(() => once()).catch((e) => { trStudioLoading = null; throw e; }));
 }
+// Executive Leadership Pulse Dashboard is only loaded for Leadership, Principal, Division Heads, and Admins.
+let execDashLoading = null;
+function loadExecutiveDashboard() {
+  if (typeof viewExecutiveDashboard === "function") return Promise.resolve();
+  const once = () => new Promise((resolve, reject) => {
+    const s = document.createElement("script"); s.src = "dashboard.js";
+    s.onload = resolve; s.onerror = () => { s.remove(); reject(new Error("Couldn't load the Leadership Dashboard. Check the connection and try again.")); };
+    document.head.appendChild(s);
+  });
+  return (execDashLoading = execDashLoading || once().catch(() => once()).catch((e) => { execDashLoading = null; throw e; }));
+}
 function notice(kind, html) { return `<div class="notice ${kind}">${html}</div>`; }
 function flash(kind, msg) {
   const el = $("#flash"); if (!el) return;
@@ -335,7 +346,7 @@ const viewGrades = () => isLeader() ? P().grades : P().grades.filter((g) => advi
 const realAdmin = () => P().admins.map(lc).includes(S.realMe);
 // Does a Teacher text (from the Subjects list) mean me? Matches my email, or my name in any order,
 // ignoring titles ("Mrs. Xochitl Tobias" = "Tobias Xochitl"). Several teachers can be listed: "A, B / C".
-const nameWords = (s) => lc(s).replace(/\b(mr|mrs|ms|miss|dr)\b\.?/g, " ").split(/[^a-zÀ-￿]+/).filter((w) => w.length > 1);
+const nameWords = (s) => lc(s).replace(/\b(mr|mrs|ms|miss|dr|principal)\b\.?/g, " ").split(/[^a-z\u00c0-\u00ff]+/).filter((w) => w.length > 1);
 function isMyName(text) {
   if (!text) return true;
   if (emailsOf(text).includes(S.me)) return true;
@@ -349,12 +360,26 @@ const advisorName = (g) => (P().advisors[g] && P().advisors[g].name) || "";
 function tabsFor() {
   if (S.viewAs === "parent") return [["parent", "Parent view"]];
   if (S.viewAs === "student" || (S.studentMode && !S.viewAs) || (isHodOnly() && usePreviewMode())) return [["mygoals", "My goals"]];
-  // Admin team members who don't teach (Ryan, Peter, Keating…) only need report cards.
-  const teaches = isAdmin() || (P().staff || []).map(lc).includes(S.me) || advisorGrades().length > 0;
+  // Teaching access: admins, Principal (e.g. Arsenio teaches G11 Economics), staff list, class advisors, or anyone with an existing class.
+  const hasOwnClass = allMarks().some((r) => r.by === S.me) || S.subjects.some((s) => s.f.Teacher && isMyName(s.f.Teacher));
+  const teaches = isAdmin() || isPrincipal() || (P().staff || []).map(lc).includes(S.me) || advisorGrades().length > 0 || hasOwnClass;
+  const hasAdvisorScope = advisorGrades().length > 0 || headGrades().length > 0;
   if (isLibrarian() && !teaches && !isReportTeam()) return [["certs", "Certificates"], ["help", "Help"]];
-  // Leadership who don't teach (Chairman, Vice President): a read-only school dashboard, no advisor tools.
-  if (isLeader() && !teaches && !isPrincipal() && !isReportTeam() && !headGrades().length) return [["review", "Dashboard"], ["pde", "PDE"], ["help", "Help"]];
-  if (isReportTeam() && !teaches) return [["export", "Report cards"], ["transcript", "Transcripts"], ["certs", "Certificates"], ...(viewGrades().length ? [["advisor", "Advisor view"]] : []), ["help", "Help"]];
+  // Leadership who don't teach (Chairman, Vice President): executive dashboard, no advisor view.
+  if (isLeader() && !teaches && !isPrincipal() && !isReportTeam() && !headGrades().length) {
+    return [["review", "Dashboard"], ...(canTranscript() ? [["transcript", "Transcripts"]] : []), ["pde", "PDE"], ["help", "Help"]];
+  }
+  // Admin / report team members who don't teach (Ryan, Peter, Keating, Andy Kim):
+  // If also Leadership (e.g. Andy Kim), show the Leadership Dashboard + PDE and omit Advisor view unless they actually advise a grade.
+  if (isReportTeam() && !teaches) {
+    const rt = [];
+    if (isLeader()) rt.push(["review", "Dashboard"]);
+    rt.push(["export", "Report cards"], ["transcript", "Transcripts"], ["certs", "Certificates"]);
+    if (hasAdvisorScope) rt.push(["advisor", headGrades().length && !advisorGrades().length ? "Division view" : "Advisor view"]);
+    if (isLeader()) rt.push(["pde", "PDE"]);
+    rt.push(["help", "Help"]);
+    return rt;
+  }
   if (isAwardsOnly() && !isAdmin() && !advisorGrades().length && !isReportTeam() && !isLeader() && !headGrades().length && !deptCfg()) {
     const awTabs = [["awards", "Awards"]];
     if (isLibrarian() || certRep()) awTabs.push(["certs", "Certificates"]);
@@ -362,7 +387,9 @@ function tabsFor() {
     awTabs.push(["help", "Help"]);
     return awTabs;
   }
-  if (canTranscript() && !teaches) return [["transcript", "Transcripts"], ...(viewGrades().length ? [["advisor", "Advisor view"]] : []), ["help", "Help"]];
+  if (canTranscript() && !teaches) {
+    return [["transcript", "Transcripts"], ...(hasAdvisorScope ? [["advisor", "Advisor view"]] : []), ["help", "Help"]];
+  }
   const t = [["classes", "My classes"], ["awards", "Awards"]];
   if (reviewGrades().length) t.unshift(["review", canApprove() ? "Principal review" : `Review (${reviewGrades()[0]}–${reviewGrades().slice(-1)[0]})`]);
   if (isLibrarian() || isAdmin() || certRep()) t.push(["certs", "Certificates"]);
@@ -1115,6 +1142,14 @@ function approvalBadge(s) {
   return `<span class="badge ok">Go-ahead ✓</span><div class="small muted">${esc(s.ok.byName)}, ${esc(s.ok.at.slice(0, 10))}</div>${s.changed ? `<div><span class="badge warn">Changed since</span></div>` : ""}`;
 }
 function viewReview(main) {
+  if (typeof viewExecutiveDashboard === "function") return viewExecutiveDashboard(main);
+  if (!S._execDashFailed) {
+    main.innerHTML = `<div class="center muted">Loading Executive Dashboard…</div>`;
+    loadExecutiveDashboard()
+      .then(() => { if (S.tab === "review") viewExecutiveDashboard(main); })
+      .catch(() => { S._execDashFailed = true; if (S.tab === "review") viewReview(main); });
+    return;
+  }
   // Leaders without approval rights see the same page as a read-only dashboard of every grade.
   const dash = !reviewGrades().length && isLeader();
   const grades = (dash ? P().grades : reviewGrades()).filter((g) => rosterFor(g).length);

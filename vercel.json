@@ -6,6 +6,7 @@
     { "source": "/app.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
     { "source": "/pde.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
     { "source": "/transcript.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
-    { "source": "/certificates.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+    { "source": "/certificates.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/dashboard.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
   ]
 }
