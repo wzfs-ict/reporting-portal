@@ -452,6 +452,59 @@
     .ed-print-wrap .ed-grid-main { grid-template-columns: 1fr !important; }
     .ed-print-wrap, .ed-print-wrap * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
+
+  /* SMART Goals Builder & HOD Goal Bank Studio */
+  .sg-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-items: start; }
+  .sg-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .sg-card.sg-card-open { grid-column: 1 / -1; border-color: var(--accent); }
+  .sg-card.sg-revise { border-color: var(--warn); }
+  .sg-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .sg-card-head h3 { margin: 0 0 2px; font-size: 16px; }
+  .sg-card-right { display: flex; align-items: center; gap: 10px; flex: none; }
+  .sg-target-num { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+  .sg-meta-txt { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .sg-c-ok { color: var(--ok); }
+  .sg-c-warn { color: var(--warn); }
+  .sg-c-info { color: var(--accent); }
+  .sg-note { padding: 9px 12px; border-radius: 8px; background: var(--surface-2); font-size: 13px; line-height: 1.45; }
+  .sg-note.warn { background: var(--warn-soft); color: var(--warn); }
+  .sg-summary-list { display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; line-height: 1.45; }
+  .sg-summary-item { color: var(--text); }
+  .sg-summary-plan { font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .sg-step-grid { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sg-section { padding-top: 12px; border-top: 1px solid var(--border); }
+  .sg-section-title { font-size: 13.5px; font-weight: 650; margin: 0 0 8px; color: var(--text); }
+  .sg-slots { display: flex; flex-direction: column; gap: 10px; }
+  .sg-slot { padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
+  .sg-slot-hidden { display: none; }
+  .sg-syllabus-hint { font-size: 12px; color: var(--muted); margin-top: 5px; line-height: 1.4; }
+  .sg-starters { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .sg-chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sg-starter-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 12.5px; cursor: pointer; text-align: left; transition: border-color 140ms ease, background-color 140ms ease; }
+  .sg-starter-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .sg-starter-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .sg-coach { padding: 11px 13px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+  .sg-coach-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 12.5px; }
+  .sg-dim { white-space: nowrap; }
+  .sg-dim.ok { color: var(--ok); }
+  .sg-dim.todo { color: var(--muted); }
+  .sg-score { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
+  .sg-coach-msg { font-size: 12.5px; line-height: 1.45; }
+  .sg-coach-msg.ok { color: var(--ok); font-weight: 600; }
+  .sg-coach-msg.warn { color: var(--warn); }
+  .sg-coach-msg.info { color: var(--muted); }
+  .sg-hist { font-size: 13px; color: var(--muted); }
+  .sg-hist summary { cursor: pointer; font-weight: 500; }
+  .sg-hist-row { padding: 8px 0; border-top: 1px solid var(--border); margin-top: 6px; }
+  .sg-studio-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .sg-studio-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; }
+  .sg-pv-group { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .sg-pv-group:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+  .sg-pv-head { font-size: 13.5px; margin-bottom: 6px; }
+  .sg-pv-list { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.45; }
+  .sg-pv-list li { margin-bottom: 5px; }
+  @media (max-width: 900px) { .sg-studio-grid { grid-template-columns: 1fr; } .sg-step-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { .sg-grid { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -473,6 +526,7 @@
 <script src="config.js"></script>
 <script src="app.js"></script>
 <!-- transcript.js (~90 KB) is loaded on demand by app.js only when opening the Transcripts tab. -->
+<script src="pde-goals.js"></script>
 <script src="pde.js"></script>
 <script>
 // PTC print fit — same idea as the Report Card app's page scaling: when a sheet's

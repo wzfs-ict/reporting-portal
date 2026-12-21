@@ -258,12 +258,40 @@ async function loadAll(forceFresh = false) {
 }
 async function loadMarks(grade) {
   const grades = grade ? [grade] : P().grades;
+  S.yearMarkCounts = S.yearMarkCounts || {};
+  S.semMarkCounts = S.semMarkCounts || {};
+  S.everMarkCounts = S.everMarkCounts || {};
+  const yr = P().academicYear, sem = P().semester;
   await Promise.all(grades.map(async (g) => {
     const raw = await readList(marksListName(g));
     const mapRow = (x) => ({ ...x, f: { ...x.f, Score: roundScore(x.f.Score) }, list: g });
     S.marks[g] = raw.filter((x) => inPeriod(x.f)).map(mapRow);
     S.midMarks[g] = raw.filter((x) => inTerm(x.f) && (x.f.Period || "Final") === "Midterm").map(mapRow);
+    // Track usage counts per (classGrade|subject) across whole year, current semester, and all time (zero extra API calls)
+    const yMap = {}, sMap = {}, eMap = {};
+    for (const x of raw) {
+      const sub = lc(x.f.Subject); if (!sub) continue;
+      const cg = x.f.ClassGrade || g;
+      const k = `${cg}|${sub}`;
+      eMap[k] = (eMap[k] || 0) + 1;
+      if (x.f.AcademicYear === yr) {
+        yMap[k] = (yMap[k] || 0) + 1;
+        if (x.f.Semester === sem) sMap[k] = (sMap[k] || 0) + 1;
+      }
+    }
+    S.yearMarkCounts[g] = yMap;
+    S.semMarkCounts[g] = sMap;
+    S.everMarkCounts[g] = eMap;
   }));
+}
+function subjectUsageCounts(grade, subject) {
+  const k = `${grade}|${lc(subject)}`;
+  let year = 0, sem = 0, ever = 0;
+  for (const m of Object.values(S.yearMarkCounts || {})) year += m[k] || 0;
+  for (const m of Object.values(S.semMarkCounts || {})) sem += m[k] || 0;
+  for (const m of Object.values(S.everMarkCounts || {})) ever += m[k] || 0;
+  const goals = ((S.pde && S.pde.goals) || []).filter((r) => r.f.Grade === grade && lc(r.f.Subject) === lc(subject)).length;
+  return { year, sem, ever, goals };
 }
 // A mark row lives in the bobae's own grade list (r.list), so it reaches their report card and advisor.
 // ClassGrade is the grade of the class they sit in, e.g. a G11 bobae in a G10 class. Blank = same as the list.
@@ -425,7 +453,7 @@ function renderShell() {
 function go(tab) { S.tab = tab; render(); window.scrollTo(0, 0); }
 function previewAsStudentToggleHtml() {
   const active = usePreviewMode();
-  return `<button class="btn small ${active ? "primary" : ""}" id="hodPreviewToggle" style="margin-right:6px" title="Preview as Bobae (My goals)">${active ? "Exit Student View" : "Preview as Student"}</button>`;
+  return `<button class="btn small ${active ? "primary" : ""}" id="hodPreviewToggle" style="margin-right:6px" title="Preview as Bobae (My goals)">${active ? "Exit Bobae View" : "Preview as Bobae"}</button>`;
 }
 function bindPreviewAsStudentToggle() {
   const btn = $("#hodPreviewToggle");
@@ -474,7 +502,7 @@ function render() {
   if (hodPreviewActive) {
     if (!S.viewAs) S.viewAs = "student";
     viewMyGoals(main);
-    main.insertAdjacentHTML("afterbegin", notice("warn", `<b>Preview:</b> you are previewing as a bobae (student view). <a href="#" id="endHodPreview">Exit preview</a>`));
+    main.insertAdjacentHTML("afterbegin", notice("warn", `<b>Preview:</b> you are previewing as a bobae. <a href="#" id="endHodPreview">Exit preview</a>`));
     const ehp = $("#endHodPreview");
     if (ehp) ehp.onclick = (e) => {
       e.preventDefault();
@@ -505,9 +533,9 @@ function signInScreen(main) {
       <h3>How it works</h3>
       <ol class="steps small">
         <li><b>My classes</b>: add the grade and subject you teach. Your class list appears from the school roster.</li>
-        <li>Type each student's <b>score</b> (Schoology score), pick a <b>behaviour</b> rating and add a short <b>remark</b>. It saves as you go.</li>
+        <li>Type each bobae's <b>score</b> (Schoology score), pick a <b>behaviour</b> rating and add a short <b>remark</b>. It saves as you go.</li>
         <li>Press <b>Submit to advisor</b> when the class is complete.</li>
-        <li><b>Awards</b>: tap students' names, pick the award and save. No typing names.</li>
+        <li><b>Awards</b>: tap bobaes' names, pick the award and save. No typing names.</li>
       </ol>
       <p class="small muted">Only you can see and change what you enter. Works on campus without a VPN.</p>
     </div>
@@ -569,7 +597,7 @@ function viewClasses(main) {
         <button class="class-card" data-i="${i}">
           <div class="t">${esc(c.grade)} · ${esc(subjectDisplay({ Subject: c.subject, ClassLevel: c.level }))}</div>
           <div class="bar"><i style="width:${c.total ? Math.round((100 * c.done) / c.total) : 0}%"></i></div>
-          <div class="small muted">${c.total} students${c.guests ? ` (${c.guests} from other grades)` : ""} &nbsp; ${statusBadge(c)}</div>
+          <div class="small muted">${c.total} bobaes${c.guests ? ` (${c.guests} from other grades)` : ""} &nbsp; ${statusBadge(c)}</div>
         </button>`).join("")}
       ${hasLists ? `<button class="class-card" id="addClass" style="border-style:dashed;text-align:center"><div class="t">+ Add a class</div><div class="small muted">Pick a grade and subject</div></button>` : ""}
     </div>
@@ -596,8 +624,8 @@ function carryCard(src, mine) {
   S.carryShown = classes;
   if (!classes.length) return "";
   return `<div class="card" style="border:2px solid var(--accent)"><h3>Carry your classes over</h3>
-    <p class="small">You have ${classes.length} ${classes.length > 1 ? "classes" : "class"} from ${esc(label)} ${mine.length ? "that you have not copied yet" : ""}. Untick any you no longer teach, then copy. Every student comes over with a blank mark row — no re-adding students. Your ${esc(src.Period.toLowerCase())} marks stay saved and unchanged.</p>
-    <div class="grid">${classes.map((c, i) => `<label class="stu-pick"><input type="checkbox" class="carryCls" value="${i}" checked><span><b>${esc(c.grade)} · ${esc(subjectDisplay({ Subject: c.subject, ClassLevel: c.level }))}</b><span class="muted small" style="display:block">${c.total} students</span></span></label>`).join("")}</div>
+    <p class="small">You have ${classes.length} ${classes.length > 1 ? "classes" : "class"} from ${esc(label)} ${mine.length ? "that you have not copied yet" : ""}. Untick any you no longer teach, then copy. Every bobae comes over with a blank mark row — no re-adding bobaes. Your ${esc(src.Period.toLowerCase())} marks stay saved and unchanged.</p>
+    <div class="grid">${classes.map((c, i) => `<label class="stu-pick"><input type="checkbox" class="carryCls" value="${i}" checked><span><b>${esc(c.grade)} · ${esc(subjectDisplay({ Subject: c.subject, ClassLevel: c.level }))}</b><span class="muted small" style="display:block">${c.total} bobaes</span></span></label>`).join("")}</div>
     <p style="margin-top:10px"><button class="btn primary" id="carryGo">Copy selected classes to ${esc(P().period)}</button></p></div>`;
 }
 // Copy the ticked classes into the current period: one blank row per student, owned by the teacher.
@@ -626,7 +654,7 @@ async function doCarry(btn) {
     for (const c of classes) S.carryDone.add(classKeyOf(c));   // don't re-offer copied classes this session
     await loadMarks();
     render();
-    flash(bad.length ? "warn" : "ok", `Copied ${reqs.length - bad.length} students in ${classes.length} ${classes.length > 1 ? "classes" : "class"} — marks are blank and ready to enter.${gone ? ` Skipped ${gone} ${gone > 1 ? "students who are" : "student who is"} no longer on the roster.` : ""}${bad.length ? ` ${bad.length} rows failed (${bad[0]?.body?.error?.message || "unknown error"}) — click the copy button again to retry those.` : ""}`);
+    flash(bad.length ? "warn" : "ok", `Copied ${reqs.length - bad.length} bobaes in ${classes.length} ${classes.length > 1 ? "classes" : "class"} — marks are blank and ready to enter.${gone ? ` Skipped ${gone} ${gone > 1 ? "bobaes who are" : "bobae who is"} no longer on the roster.` : ""}${bad.length ? ` ${bad.length} rows failed (${bad[0]?.body?.error?.message || "unknown error"}) — click the copy button again to retry those.` : ""}`);
   } catch (e) { flash("error", e.message); btn.disabled = false; btn.textContent = `Copy selected classes to ${P().period}`; }
 }
 function openClass(grade, subject, level, by, back) { S.cls = { grade, subject, level, by }; S.back = back; go("entry"); }
@@ -656,7 +684,7 @@ function viewNewClass(main) {
   const grades = P().grades.filter((g) => S.lists[marksListName(g)]);
   main.innerHTML = `
     <h1>Add a class</h1>
-    <p class="lede">Choose the grade and subject. Then untick any students who don't take it.</p>
+    <p class="lede">Choose the grade and subject. Then untick any bobaes who don't take it.</p>
     <div id="flash"></div>
     <div class="card"><div class="grid">
       <label><span>Grade</span><select id="ncGrade"><option value="">Choose…</option>${grades.map((g) => `<option>${esc(g)}</option>`).join("")}</select></label>
@@ -680,15 +708,15 @@ function viewNewClass(main) {
     $("#ncRoster").innerHTML = g ? `
       <div class="card">
         <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px">
-          <h3>Students in ${esc(g)} (${roster.length})</h3>
+          <h3>Bobaes in ${esc(g)} (${roster.length})</h3>
           <span><button class="btn small" id="ncAll">Select all</button> <button class="btn small" id="ncNone">Select none</button></span>
         </div>
         ${roster.length ? `<div class="grid">${roster.map((s) => `
           <label class="stu-pick"><input type="checkbox" class="ncStu" value="${esc(s.f.Title)}" checked>${photo(s.f.Title, 32)}<span><b>${esc(s.f.CalledName || s.f.FullName)}</b><span class="muted small" style="display:block">${esc(s.f.FullName)}</span></span></label>`).join("")}</div>`
-          : notice("warn", "No students found for this grade in the roster.")}
+          : notice("warn", "No bobaes found for this grade in the roster.")}
       </div>
       <details class="card" ${guests.size ? "open" : ""}><summary>Add bobaes from other grades${guests.size ? ` (${guests.size} added)` : ""}</summary><div id="ncOther" style="margin-top:10px"></div></details>` : "";
-    const upd = () => { const n = $$(".ncStu:checked").length + guests.size; $("#ncCount").textContent = g ? `${n} students selected${guests.size ? `, ${guests.size} from other grades` : ""}` : "";
+    const upd = () => { const n = $$(".ncStu:checked").length + guests.size; $("#ncCount").textContent = g ? `${n} bobaes selected${guests.size ? `, ${guests.size} from other grades` : ""}` : "";
       const levelOk = $("#ncLevelPick").hidden || ($("#ncLevelSel").value && ($("#ncLevelSel").value !== "__other" || $("#ncLevel").value.trim()));
       $("#ncCreate").disabled = !(g && sSel.value && n && levelOk); };
     updCreate = upd;
@@ -762,7 +790,7 @@ async function createRows(g, subject, type, level, ids) {
   const res = await batch(reqs);
   const bad = batchFailures(res);
   await Promise.all([...lists].map((x) => loadMarks(x)));
-  if (bad.length) throw new Error(`${bad.length} of ${reqs.length} students could not be added (${bad[0]?.body?.error?.message || "unknown error"}). Open the class and use "Add students" to retry.`);
+  if (bad.length) throw new Error(`${bad.length} of ${reqs.length} bobaes could not be added (${bad[0]?.body?.error?.message || "unknown error"}). Open the class and use "Add bobaes" to retry.`);
 }
 
 // ── Marks entry ──────────────────────────────────────────────
@@ -798,13 +826,13 @@ function viewEntry(main) {
   main.innerHTML = `
     <p><a href="#" id="back">← Back</a></p>
     <h1>${esc(grade)} · ${esc(subjectDisplay({ Subject: subject, ClassLevel: level }))}</h1>
-    <p class="lede"><span class="badge info">${esc(termLabel())}</span> ${mine ? "Your class" : "Teacher: " + esc(teacher)} · ${rows.length} students · ${submitted ? `<span class="badge ok">Submitted</span>` : `<span class="badge warn">Not submitted</span>`}</p>
+    <p class="lede"><span class="badge info">${esc(termLabel())}</span> ${mine ? "Your class" : "Teacher: " + esc(teacher)} · ${rows.length} bobaes · ${submitted ? `<span class="badge ok">Submitted</span>` : `<span class="badge warn">Not submitted</span>`}</p>
     <div id="flash"></div>
     ${submitted && mine && !isAdmin() ? notice("ok", "Submitted to the advisor. To change something, ask your grade advisor to reopen it.") : ""}
     ${supervisor ? notice("warn", "You are editing another teacher's class as advisor. Changes are logged in SharePoint version history.") : ""}
     <div class="legend"><b>Behaviour:</b> ${scale.map((b) => `<span>${b.value} = ${esc(b.label)}</span>`).join("")}<span>· Score 60–100 — 60 is the pass mark</span><span>· ⚑ = the advisor should raise this at the parent meeting</span></div>
     <div class="table-wrap"><table class="entry">
-      <thead><tr><th>#</th><th>Student</th>${showMidCol ? `<th class="num" title="Midterm score from ${esc(P().semester)} ${esc(P().academicYear)} (read-only)">Midterm</th>` : ""}<th class="num">Score <span class="small muted">(Schoology score)</span></th>${showMidCol ? `<th title="Midterm behaviour from ${esc(P().semester)} ${esc(P().academicYear)} (read-only)">Midterm beh.</th>` : ""}<th>Behaviour</th><th>Remark (optional, max ${P().remarkMaxLength})</th><th class="center" title="Flag a concern for the advisor">⚑ Flag</th><th></th>${editable && (mine || isAdmin()) ? "<th></th>" : ""}</tr></thead>
+      <thead><tr><th>#</th><th>Bobae</th>${showMidCol ? `<th class="num" title="Midterm score from ${esc(P().semester)} ${esc(P().academicYear)} (read-only)">Midterm</th>` : ""}<th class="num">Score <span class="small muted">(Schoology score)</span></th>${showMidCol ? `<th title="Midterm behaviour from ${esc(P().semester)} ${esc(P().academicYear)} (read-only)">Midterm beh.</th>` : ""}<th>Behaviour</th><th>Remark (optional, max ${P().remarkMaxLength})</th><th class="center" title="Flag a concern for the advisor">⚑ Flag</th><th></th>${editable && (mine || isAdmin()) ? "<th></th>" : ""}</tr></thead>
       <tbody>
       ${rows.map((r, i) => {
         const mid = showMidCol ? midByStudent.get(r.f.StudentID) : null;
@@ -824,13 +852,13 @@ function viewEntry(main) {
           <td><textarea class="remark" maxlength="${P().remarkMaxLength}" ${rowEditable(r) ? "" : "disabled"} aria-label="Remark for ${esc(r.f.FullName)}">${esc(r.f.Remark || "")}</textarea></td>
           <td class="center"><input type="checkbox" class="concern" ${r.f.Concern ? "checked" : ""} ${rowEditable(r) ? "" : "disabled"} aria-label="Flag a concern about ${esc(r.f.FullName)} for the advisor"></td>
           <td class="rowstate"></td>
-          ${editable && (mine || isAdmin()) ? `<td>${rowEditable(r) ? `<button class="btn small danger rm" title="Remove this student from the class">✕</button>` : ""}</td>` : ""}
+          ${editable && (mine || isAdmin()) ? `<td>${rowEditable(r) ? `<button class="btn small danger rm" title="Remove this bobae from the class">✕</button>` : ""}</td>` : ""}
         </tr>`;
       }).join("")}
       </tbody></table></div>
-    ${editable && !mine && isAdmin() ? notice("", `To add a bobae, ask ${esc(rows[0]?.byName || rows[0]?.f.TeacherName || "the teacher")} to use <b>Add students</b> on this page. A row belongs to whoever creates it, so one added by you would start a separate class under your name that the teacher can't edit.`) : ""}
+    ${editable && !mine && isAdmin() ? notice("", `To add a bobae, ask ${esc(rows[0]?.byName || rows[0]?.f.TeacherName || "the teacher")} to use <b>Add bobaes</b> on this page. A row belongs to whoever creates it, so one added by you would start a separate class under your name that the teacher can't edit.`) : ""}
     ${editable && mine ? `
-      <details class="card"><summary>Add students${missingIds.length ? ` (${missingIds.length} in ${esc(grade)} not in this class)` : ""}, or bobaes from other grades</summary>
+      <details class="card"><summary>Add bobaes${missingIds.length ? ` (${missingIds.length} in ${esc(grade)} not in this class)` : ""}, or bobaes from other grades</summary>
         ${missingIds.length ? `<div class="grid" style="margin-top:10px">${missingIds.map((s) => `<label class="stu-pick"><input type="checkbox" class="addStu" value="${esc(s.f.Title)}">${photo(s.f.Title, 32)}<span><b>${esc(s.f.CalledName || s.f.FullName)}</b><span class="muted small" style="display:block">${esc(s.f.FullName)}</span></span></label>`).join("")}</div>` : ""}
         <h3 style="margin-top:14px">From other grades</h3><div id="addOther"></div>
         <p><button class="btn" id="addStudents">Add selected</button></p>
@@ -898,7 +926,7 @@ function viewEntry(main) {
   const sub = $("#submit");
   if (sub) sub.onclick = async () => {
     const missing = rows.filter((r) => blank(r.f.Score) || blank(r.f.Behaviour));
-    if (missing.length && !confirm(`${missing.length} student(s) still have no score or behaviour:\n${missing.slice(0, 8).map((r) => "• " + r.f.FullName).join("\n")}${missing.length > 8 ? "\n…" : ""}\n\nSubmit anyway?`)) return;
+    if (missing.length && !confirm(`${missing.length} bobae(s) still have no score or behaviour:\n${missing.slice(0, 8).map((r) => "• " + r.f.FullName).join("\n")}${missing.length > 8 ? "\n…" : ""}\n\nSubmit anyway?`)) return;
     if (!missing.length && !confirm("Submit this class to the advisor? You won't be able to edit it afterwards unless the advisor reopens it.")) return;
     await setSubmitted(rows, true);
   };
@@ -909,7 +937,7 @@ function viewEntry(main) {
   const dc = $("#delClass");
   if (dc) dc.onclick = async () => {
     const filled = rows.filter((r) => !blank(r.f.Score) || (r.f.Remark || "").trim()).length;
-    if (!confirm(`Delete ${grade} ${subjectDisplay({ Subject: subject, ClassLevel: level })}${mine ? "" : ` (${teacher})`}?\n\nThis removes all ${rows.length} students from the class${filled ? `, including ${filled} entered mark${filled > 1 ? "s" : ""} and remarks` : ""}. ICT can restore it from the SharePoint recycle bin if needed.`)) return;
+    if (!confirm(`Delete ${grade} ${subjectDisplay({ Subject: subject, ClassLevel: level })}${mine ? "" : ` (${teacher})`}?\n\nThis removes all ${rows.length} bobaes from the class${filled ? `, including ${filled} entered mark${filled > 1 ? "s" : ""} and remarks` : ""}. ICT can restore it from the SharePoint recycle bin if needed.`)) return;
     dc.disabled = true; dc.textContent = "Deleting…";
     const res = await batch(rows.map((r) => ({ method: "DELETE", url: `${listUrl(r)}/${r.id}` })));
     const bad = batchFailures(res);
@@ -1017,7 +1045,7 @@ function viewAdvisor(main) {
         <button type="button" role="tab" data-advp="Midterm" aria-selected="${viewingMid}">Midterm (read-only)</button>
       </div></div>` : ""}
       <div class="muted small" style="padding-bottom:8px">Advisor: ${esc(advisorName(g) || "not set")} · <span class="badge ${viewingMid ? "warn" : "info"}">${esc(periodText)}</span></div>
-      <button class="btn primary" id="toPtc" style="margin-left:auto">${viewingMid ? "Midterm PTC sheets for" : isMidterm() ? "PTC sheets for" : "Student summaries for"} ${esc(g)} →</button>
+      <button class="btn primary" id="toPtc" style="margin-left:auto">${viewingMid ? "Midterm PTC sheets for" : isMidterm() ? "PTC sheets for" : "Bobae summaries for"} ${esc(g)} →</button>
     </div>
     <div id="flash"></div>
     ${viewingMid ? notice("info", `Viewing <b>Midterm (read-only)</b> scores and notes for ${esc(P().semester)} ${esc(P().academicYear)}. Switch back to <b>Final (current)</b> to edit comments or open live classes.`) : ""}
@@ -1025,7 +1053,7 @@ function viewAdvisor(main) {
     <div class="stats">
       <div class="stat"><div class="k">Subjects submitted</div><div class="v">${classes.filter((c) => c.submitted).length} / ${Math.max(expected.length, classes.length)}</div></div>
       <div class="stat"><div class="k">Not started</div><div class="v">${notStarted.length}</div></div>
-      <div class="stat"><div class="k">Students</div><div class="v">${roster.length}</div></div>
+      <div class="stat"><div class="k">Bobaes</div><div class="v">${roster.length}</div></div>
       <div class="stat"><div class="k">⚑ Concerns flagged</div><div class="v">${rows.filter((r) => r.f.Concern).length}</div></div>
       <div class="stat"><div class="k">${isMidterm() || viewingMid ? "PTC notes written" : "Advisor comments written"}</div><div class="v">${roster.filter((s) => (commentFor(s.f.Title)?.f.Comment || "").trim()).length} / ${roster.length}</div></div>
     </div>
@@ -1050,7 +1078,7 @@ function viewAdvisor(main) {
           <button type="button" class="btn small" id="closeMidView">Close</button>
         </div>
         <div class="table-wrap"><table>
-          <thead><tr><th>#</th><th>Student</th><th class="num">Midterm Score</th><th>Behaviour</th><th>Remark</th><th class="center">⚑</th></tr></thead>
+          <thead><tr><th>#</th><th>Bobae</th><th class="num">Midterm Score</th><th>Behaviour</th><th>Remark</th><th class="center">⚑</th></tr></thead>
           <tbody>${openMidRows.map((r, i) => `<tr>
             <td class="muted">${i + 1}</td>
             <td><b>${esc(r.f.CalledName || r.f.FullName)}</b> <span class="small muted">${esc(r.f.FullName)}</span></td>
@@ -1064,7 +1092,7 @@ function viewAdvisor(main) {
     <h2>Marks overview${viewingMid ? " (Midterm)" : ""}</h2>
     <p class="small muted">Score / behaviour. Highlighted cells are in a class but not yet filled in. Hover a cell to read the teacher's remark.</p>
     <div class="table-wrap"><table class="matrix">
-      <thead><tr><th class="sticky">Student</th>${subjCols.map((s) => `<th class="subj">${esc(s)}</th>`).join("")}</tr></thead>
+      <thead><tr><th class="sticky">Bobae</th>${subjCols.map((s) => `<th class="subj">${esc(s)}</th>`).join("")}</tr></thead>
       <tbody>${roster.map((s) => `<tr><td class="sticky"><b>${esc(s.f.CalledName || s.f.FullName)}</b><div class="small muted">${esc(s.f.FullName)}</div></td>${subjCols.map((sub) => {
         const r = rows.find((x) => x.f.StudentID === s.f.Title && x.f.Subject === sub);
         if (!r) return `<td class="cell muted">·</td>`;
@@ -1073,10 +1101,10 @@ function viewAdvisor(main) {
       }).join("")}</tr>`).join("")}</tbody></table></div>
     <h2>${isMidterm() || viewingMid ? "PTC notes" : "Advisor comments"}${viewingMid ? " (Midterm, read-only)" : ""}</h2>
     <p class="small muted">${!canComment ? "Read only." : isMidterm()
-      ? "Optional, one per student. It prints at the top of their PTC sheet, e.g. \"Promoted from ESL to regular classes this semester\". Saves when you leave the box."
-      : "One comment per student. It prints in the teacher's comments box on page 1 of the report card. Saves when you leave the box."}</p>
+      ? "Optional, one per bobae. It prints at the top of their PTC sheet, e.g. \"Promoted from ESL to regular classes this semester\". Saves when you leave the box."
+      : "One comment per bobae. It prints in the teacher's comments box on page 1 of the report card. Saves when you leave the box."}</p>
     <div class="table-wrap"><table>
-      <thead><tr><th style="width:220px">Student</th><th>Comment</th><th></th></tr></thead>
+      <thead><tr><th style="width:220px">Bobae</th><th>Comment</th><th></th></tr></thead>
       <tbody>${roster.map((s) => { const c = commentFor(s.f.Title); return `
         <tr data-sid="${esc(s.f.Title)}"><td><div class="who-cell">${photo(s.f.Title, 40)}<div><b>${esc(s.f.CalledName || s.f.FullName)}</b><div class="small muted">${esc(s.f.FullName)}</div></div></div></td>
         <td><textarea class="cmt" rows="3" maxlength="1200" ${canComment ? "" : "disabled"}>${esc(c?.f.Comment || "")}</textarea></td>
@@ -1415,7 +1443,7 @@ function viewPtc(main) {
   main.innerHTML = `
     <div class="no-print">
       <p><a href="#" id="back">← Advisor view</a></p>
-      <h1>${useMid ? "Midterm PTC sheets" : isMidterm() ? "PTC sheets" : "Student summaries"}</h1>
+      <h1>${useMid ? "Midterm PTC sheets" : isMidterm() ? "PTC sheets" : "Bobae summaries"}</h1>
       <p class="lede">One page per bobae for parent meetings, built from what subject teachers entered. <b>Not an official report</b>: it's marked confidential and isn't sent home.</p>
       <div class="row" style="margin-bottom:12px; align-items:flex-end">
         <label style="max-width:160px"><span>Grade</span><select id="ptcGrade">${grades.map((x) => `<option ${x === g ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
@@ -1509,7 +1537,7 @@ function viewAwards(main) {
   const today = new Date().toISOString().slice(0, 10);
   main.innerHTML = `
     <h1>Awards</h1>
-    <p class="lede">Tap one or more students, choose the award, then save. Each award is stored with the student's ID, so it always lands on the right report card.</p>
+    <p class="lede">Tap one or more bobaes, choose the award, then save. Each award is stored with the bobae's ID, so it always lands on the right report card.</p>
     <div id="flash"></div>
     ${!S.lists[L.awards] ? notice("warn", "The Awards list isn't set up yet.") : ""}
     ${!S.catalogue.length ? notice("warn", "The award catalogue is empty. ICT needs to import it on the Setup tab.") : ""}
@@ -1517,7 +1545,7 @@ function viewAwards(main) {
       <div>
         <div class="row" style="margin-bottom:12px">
           <label style="max-width:160px"><span>Grade</span><select id="awGrade">${grades.map((x) => `<option ${x === g ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
-          <label style="flex:1;min-width:180px"><span>Find a student</span><input id="awSearch" placeholder="Name or ID" value="${esc(S.awSearch)}"></label>
+          <label style="flex:1;min-width:180px"><span>Find a bobae</span><input id="awSearch" placeholder="Name or ID" value="${esc(S.awSearch)}"></label>
           <button class="btn small" id="awAllBtn">Select all shown</button>
           <button class="btn small" id="awClear">Clear</button>
         </div>
@@ -1531,7 +1559,7 @@ function viewAwards(main) {
               <div class="id">${esc(s.f.Title)}</div>
               ${on ? `<span class="tick">✓</span>` : ""}
             </button>`; }).join("")}
-          ${!roster.length ? `<p class="muted">No students match.</p>` : ""}
+          ${!roster.length ? `<p class="muted">No bobaes match.</p>` : ""}
         </div>
       </div>
       <div class="card award-panel">
@@ -1558,7 +1586,7 @@ function viewAwards(main) {
     <h2>Awards this semester</h2>
     <label class="small"><input type="checkbox" id="awAllGrades" ${S.awAll ? "checked" : ""}> Show all grades</label>
     <div class="table-wrap" style="margin-top:8px"><table>
-      <thead><tr><th>Student</th><th>ID</th><th>Grade</th><th>Award</th><th>Type</th><th>Points</th><th>Date</th><th>Given by</th><th></th></tr></thead>
+      <thead><tr><th>Bobae</th><th>ID</th><th>Grade</th><th>Award</th><th>Type</th><th>Points</th><th>Date</th><th>Given by</th><th></th></tr></thead>
       <tbody>${visible.sort((a, b) => (b.f.AwardDate || "").localeCompare(a.f.AwardDate || "")).map((a) => `
         <tr><td>${esc(a.f.FullName)}</td><td class="small">${esc(a.f.StudentID)}</td><td>${esc(a.f.Grade)}</td><td>${esc(a.f.AwardName)}${a.f.Detail ? `<div class="small muted">${esc(a.f.Detail)}</div>` : ""}<div class="small muted">${esc(a.f.Category)}${a.f.NoPrint ? " · already prepared" : ""}</div></td>
         <td class="small">${esc(a.f.CertificateType)}</td><td>${esc(a.f.Points || "")}</td><td class="small">${esc((a.f.AwardDate || "").slice(0, 10))}</td>
@@ -1580,7 +1608,7 @@ function viewAwards(main) {
   const updSel = () => {
     const n = S.awSel.size, c = current();
     const names = [...S.awSel].map((id) => studentById(id)?.f.CalledName || id);
-    $("#awSelText").textContent = n ? `${n} selected: ${names.slice(0, 6).join(", ")}${n > 6 ? "…" : ""}` : "No students selected yet.";
+    $("#awSelText").textContent = n ? `${n} selected: ${names.slice(0, 6).join(", ")}${n > 6 ? "…" : ""}` : "No bobaes selected yet.";
     $("#awTitleWrap").hidden = !(c && c.f.CustomTitle);
     const needSubj = askSubject(c);
     $("#awSubjWrap").hidden = !needSubj;
@@ -1652,7 +1680,7 @@ function viewAwards(main) {
     await loadAwards();
     S.awSel.clear(); S.awForm.title = ""; S.awForm.points = ""; S.awForm.detail = ""; S.awForm.noPrint = false; render();
     if (bad.length) flash("error", `${bad.length} award(s) could not be saved: ${bad[0]?.body?.error?.message || ""}`);
-    else flash("ok", `Saved "${awardName}" for ${ids.length} student${ids.length > 1 ? "s" : ""}.`);
+    else flash("ok", `Saved "${awardName}" for ${ids.length} bobae${ids.length > 1 ? "s" : ""}.`);
   };
   $$("[data-del]").forEach((b) => (b.onclick = async () => {
     if (!confirm("Delete this award?")) return;
@@ -1752,7 +1780,7 @@ function viewExport(main) {
     </div>
     <div class="card">
       <h3>Attendance sheet</h3>
-      <p class="small muted" style="margin-top:0">One Excel file for all students (from the attendance system). It's used for every grade you generate in this session, and isn't saved anywhere.</p>
+      <p class="small muted" style="margin-top:0">One Excel file for all bobaes (from the attendance system). It's used for every grade you generate in this session, and isn't saved anywhere.</p>
       <div class="row"><label style="max-width:360px"><span>Attendance file</span><input type="file" id="attFile" accept=".xlsx,.xls,.csv"></label>
         ${S.attendance ? `<button class="btn small" id="attClear">Remove</button>` : ""}<button class="btn small" id="reload">↻ Reload latest marks and awards</button></div>
     </div>
@@ -2033,6 +2061,7 @@ function viewSetup(main) {
       </div>
       <div id="mgSubjects"></div>
       <div id="mgPlanned"></div>
+      <div id="mgSubjectAudit"></div>
       <h3 style="margin-top:16px">Award catalogue</h3>
       <div class="row" style="margin-bottom:8px; align-items:flex-end">
         <label style="max-width:260px"><span>Category</span><select id="mcCat"></select></label>
@@ -2275,21 +2304,50 @@ async function renameSubject(g, from, to, level) {
     if (dst.f.PrintsOnCard === false) { await graph("PATCH", `${itemsUrl(L.subjects)}/${dst.id}/fields`, { PrintsOnCard: true }); dst.f.PrintsOnCard = true; }
   }
   await loadMarks();
+  // Keep PDE Settings core subjects in sync when a subject is renamed
+  if (level == null && S.pde && S.pde.loaded && Array.isArray(S.pde.subjects[g]) && S.pde.subjects[g].some((x) => lc(x) === lc(from))) {
+    try {
+      const nextPde = { ...S.pde.subjects, [g]: [...new Set(S.pde.subjects[g].map((x) => lc(x) === lc(from) ? to : x))] };
+      await savePdeSettings(nextPde);
+      S.pde.subjects = nextPde;
+    } catch (_) {}
+  }
   return { moved: moved - failed, failed, clash };
 }
 // Setup step 5: maintain subjects and the award catalogue in place.
 function bindYearTools() {
   const p = P();
   S.mgGrade = $("#mgGrade").value;
+  const deleteUnusedSubject = async (item) => {
+    const u = subjectUsageCounts(item.f.Grade, item.f.Title);
+    if (u.year > 0 || u.goals > 0) {
+      flash("warn", `Cannot delete ${item.f.Grade} "${item.f.Title}" because it has ${u.year} mark row(s) this year${u.goals ? ` and ${u.goals} PDE goal(s)` : ""}. Use Rename or untick Shown to teachers instead.`);
+      return;
+    }
+    const extra = u.ever > 0 ? `\n\nNote: it has ${u.ever} mark row(s) from a previous academic year (those archived marks stay safe).` : "";
+    if (!confirm(`Delete "${item.f.Title}" from ${item.f.Grade} in SharePoint Subjects?\n\nIt has 0 marks this year and 0 PDE goals. It will go to the SharePoint Recycle Bin.${extra}`)) return;
+    try {
+      await graph("DELETE", `${itemsUrl(L.subjects)}/${item.id}`);
+      S.subjects = S.subjects.filter((s) => s.id !== item.id);
+      drawSubjects();
+      flash("ok", `Deleted ${item.f.Grade} "${item.f.Title}" from Subjects.`);
+    } catch (e) { flash("error", e.message); }
+  };
+
   const drawSubjects = () => {
     const g = S.mgGrade;
     const list = S.subjects.filter((s) => s.f.Grade === g);
     $("#mgSubjects").innerHTML = `
-      <div class="table-wrap"><table><thead><tr><th>Subject</th><th>Type</th><th class="center">Shown to teachers</th><th></th></tr></thead><tbody>
-        ${list.map((s) => `<tr><td>${esc(s.f.Title)}</td><td><select data-stype="${s.id}" style="width:190px"><option value="I">I · academic</option><option value="II" ${s.f.SubjectType === "II" ? "selected" : ""}>II · extracurricular</option></select></td>
+      <div class="table-wrap"><table><thead><tr><th>Subject</th><th>Type</th><th class="center">Shown to teachers</th><th class="small">This year</th><th></th></tr></thead><tbody>
+        ${list.map((s) => {
+          const u = subjectUsageCounts(g, s.f.Title);
+          const canDel = u.year === 0 && u.goals === 0;
+          return `<tr><td>${esc(s.f.Title)}</td><td><select data-stype="${s.id}" style="width:190px"><option value="I">I · academic</option><option value="II" ${s.f.SubjectType === "II" ? "selected" : ""}>II · extracurricular</option></select></td>
           <td class="center"><input type="checkbox" data-subj="${s.id}" ${s.f.PrintsOnCard !== false ? "checked" : ""}></td>
-          <td><button class="btn small" data-ren="${s.id}">Rename</button></td></tr>`).join("")
-          || `<tr><td colspan="4" class="muted">No subjects for ${esc(g)} yet.</td></tr>`}
+          <td class="small muted">${u.year ? `${u.year} row${u.year === 1 ? "" : "s"}` : "Unused"}</td>
+          <td style="white-space:nowrap"><button class="btn small" data-ren="${s.id}">Rename</button>${canDel ? ` <button class="btn small danger" data-delsub="${s.id}" title="Never used this year — delete from SharePoint Subjects">Delete</button>` : ""}</td></tr>`;
+        }).join("")
+          || `<tr><td colspan="5" class="muted">No subjects for ${esc(g)} yet.</td></tr>`}
       </tbody></table></div>
       <div class="row">
         <label style="flex:1;min-width:200px"><span>New subject or elective for ${esc(g)}</span><input id="nsName" maxlength="80" placeholder="e.g. Elective (Robotics)"></label>
@@ -2297,7 +2355,7 @@ function bindYearTools() {
         <button class="btn" id="nsAdd">Add</button>
       </div>`;
     $$("[data-subj]").forEach((c) => (c.onchange = async () => {
-      try { await graph("PATCH", `${itemsUrl(L.subjects)}/${c.dataset.subj}/fields`, { PrintsOnCard: c.checked }); S.subjects.find((s) => s.id === c.dataset.subj).f.PrintsOnCard = c.checked; flash("ok", "Saved."); }
+      try { await graph("PATCH", `${itemsUrl(L.subjects)}/${c.dataset.subj}/fields`, { PrintsOnCard: c.checked }); S.subjects.find((s) => s.id === c.dataset.subj).f.PrintsOnCard = c.checked; drawSubjectAudit(); flash("ok", "Saved."); }
       catch (e) { c.checked = !c.checked; flash("error", e.message); }
     }));
     $$("[data-stype]").forEach((sel) => (sel.onchange = async () => {
@@ -2319,7 +2377,12 @@ function bindYearTools() {
       if (!to || to === from) return;
       await runRename(g, from, to);
     }));
+    $$("[data-delsub]").forEach((b) => (b.onclick = async () => {
+      const item = S.subjects.find((s) => s.id === b.dataset.delsub);
+      if (item) await deleteUnusedSubject(item);
+    }));
     drawPlanned();
+    drawSubjectAudit();
   };
   const runRename = async (g, from, to) => {
     flash("", `Renaming ${g} "${from}"… reading every marks list.`);
@@ -2330,7 +2393,7 @@ function bindYearTools() {
         + (r.failed ? `, ${r.failed} failed (try again)` : "") + (r.clash ? `, ${r.clash} left under the old name because the bobae already has a "${to}" row (check them on the Health check)` : "") + ".");
     } catch (e) { flash("error", e.message); }
   };
-  // Planned changes from config (pendingSubjectChanges): status is read from the live Subjects list.
+  // Planned changes from config (pendingSubjectChanges): status is read from the live Subjects list, with Minimise/Expand toggle.
   const drawPlanned = () => {
     const find = (g, n) => S.subjects.find((s) => s.f.Grade === g && lc(s.f.Title) === lc(n));
     const shown = (x) => x && x.f.PrintsOnCard !== false;
@@ -2345,14 +2408,25 @@ function bindYearTools() {
     const what = (c) => c.rename ? `${c.level != null ? `Move “${esc(c.rename)}” classes at level “${esc(c.level)}”` : `Rename “${esc(c.rename)}”`} → “${esc(c.to)}”` : c.hide ? `Hide “${esc(c.hide)}”` : `Add “${esc(c.add)}” (${esc(c.type || "I")})`;
     const badge = { done: `<span class="badge ok">Done</span>`, todo: `<span class="badge warn">To do</span>`, missing: `<span class="badge">Old name not found</span>` };
     const todo = plan.filter((c) => status(c) === "todo");
+    const doneN = plan.filter((c) => status(c) === "done").length;
+    if (S.plannedCollapsed === undefined) S.plannedCollapsed = todo.length === 0;
+    const min = Boolean(S.plannedCollapsed);
     $("#mgPlanned").innerHTML = `
-      <h3 style="margin-top:16px">Planned subject changes</h3>
-      <p class="small muted">Requested by staff and set up by ICT. Renames move the marks too. "Old name not found" means the live list uses a different name: use Rename in the table above instead.</p>
-      <div class="table-wrap"><table><thead><tr><th>Grade</th><th>Change</th><th>Why</th><th></th></tr></thead><tbody>
-        ${plan.map((c) => `<tr><td>${esc(c.grade)}</td><td>${what(c)}</td><td class="small muted">${esc(c.why || "")}</td><td>${badge[status(c)]}</td></tr>`).join("")}
-      </tbody></table></div>
-      ${todo.length ? `<p><button class="btn primary" id="planApply">Apply ${todo.length} change${todo.length > 1 ? "s" : ""}</button></p>` : ""}`;
-    if (!todo.length) return;
+      <div class="row" style="margin-top:16px; justify-content:space-between; align-items:center">
+        <div class="row" style="gap:8px; align-items:center">
+          <h3 style="margin:0">Planned subject changes</h3>
+          <span class="badge ${todo.length ? "warn" : "ok"}">${todo.length ? `${todo.length} to do · ${doneN} done` : `All ${doneN} done`}</span>
+        </div>
+        <button type="button" class="btn small" id="planToggle">${min ? `Show (${plan.length})` : "Minimise"}</button>
+      </div>
+      ${min ? "" : `
+        <p class="small muted">Requested by staff and set up by ICT. Renames move the marks too. "Old name not found" means the live list uses a different name: use Rename in the table above instead.</p>
+        <div class="table-wrap"><table><thead><tr><th>Grade</th><th>Change</th><th>Why</th><th></th></tr></thead><tbody>
+          ${plan.map((c) => `<tr><td>${esc(c.grade)}</td><td>${what(c)}</td><td class="small muted">${esc(c.why || "")}</td><td>${badge[status(c)]}</td></tr>`).join("")}
+        </tbody></table></div>
+        ${todo.length ? `<p><button class="btn primary" id="planApply">Apply ${todo.length} change${todo.length > 1 ? "s" : ""}</button></p>` : ""}`}`;
+    $("#planToggle").onclick = () => { S.plannedCollapsed = !S.plannedCollapsed; drawPlanned(); };
+    if (min || !todo.length) return;
     $("#planApply").onclick = async () => {
       if (!confirm(`Apply these ${todo.length} subject changes?\n\n${todo.map((c) => `${c.grade}: ${what(c).replace(/[“”]/g, '"')}`).join("\n")}\n\nTake a Snapshot first (Health check card) if you haven't today.`)) return;
       $("#planApply").disabled = true;
@@ -2377,6 +2451,135 @@ function bindYearTools() {
       flash(bad ? "warn" : "", `Applied.${notes.length ? " " + notes.join("; ") : ""}`);
     };
   };
+
+  // Duplicate & unused subjects cleanup (across all grades or current grade; Rename or Delete unused SharePoint rows)
+  const drawSubjectAudit = () => {
+    const box = $("#mgSubjectAudit");
+    if (!box) return;
+    if (S.subAuditMin === undefined) S.subAuditMin = false;
+    if (!S.subAuditScope) S.subAuditScope = "year"; // "year" | "semester"
+    if (!S.subAuditGrade) S.subAuditGrade = "all";  // "all" | grade
+    const scope = S.subAuditScope;
+    const grFilter = S.subAuditGrade;
+
+    const normSub = (t) => lc(t).replace(/[&+]/g, " and ").replace(/[^a-z0-9\s]/g, " ").replace(/\bmathematics\b/g, "maths").replace(/\bmath\b/g, "maths").replace(/\s+/g, " ").trim();
+    const tokensOf = (t) => new Set(normSub(t).split(" ").filter((w) => w.length > 1 && !["and", "the", "for", "of", "in", "level"].includes(w)));
+    const pool = S.subjects.filter((s) => grFilter === "all" || s.f.Grade === grFilter);
+
+    // 1. Exact & near-duplicate subjects within the same grade
+    const byGrade = new Map();
+    for (const s of pool) (byGrade.get(s.f.Grade) || (byGrade.set(s.f.Grade, []), byGrade.get(s.f.Grade))).push(s);
+    const dupPairs = [];
+    for (const [gr, list] of byGrade) {
+      for (let i = 0; i < list.length; i++) {
+        const a = list[i], na = normSub(a.f.Title), ta = tokensOf(a.f.Title);
+        for (let j = i + 1; j < list.length; j++) {
+          const b = list[j], nb = normSub(b.f.Title), tb = tokensOf(b.f.Title);
+          if (!na || !nb) continue;
+          const exact = na === nb;
+          const inter = [...ta].filter((w) => tb.has(w)).length;
+          const minLen = Math.min(ta.size, tb.size);
+          const maxLen = Math.max(ta.size, tb.size);
+          const near = !exact && minLen >= 2 && inter === minLen && (maxLen - minLen) <= 2;
+          if (exact || near) dupPairs.push({ grade: gr, a, b, kind: exact ? "Duplicate" : "Similar" });
+        }
+      }
+    }
+
+    // 2. Unused subjects (never touched the whole academic year or whole semester)
+    const unused = pool.map((s) => ({ s, u: subjectUsageCounts(s.f.Grade, s.f.Title) }))
+      .filter(({ u }) => (scope === "year" ? u.year === 0 : u.sem === 0) && u.goals === 0)
+      .sort((x, y) => P().grades.indexOf(x.s.f.Grade) - P().grades.indexOf(y.s.f.Grade) || x.s.f.Title.localeCompare(y.s.f.Title));
+
+    const totalFlags = dupPairs.length + unused.length;
+    const min = Boolean(S.subAuditMin);
+    box.innerHTML = `
+      <div class="row" style="margin-top:16px; justify-content:space-between; align-items:center">
+        <div class="row" style="gap:8px; align-items:center">
+          <h3 style="margin:0">Duplicate &amp; unused subjects</h3>
+          <span class="badge ${totalFlags ? "warn" : "ok"}">${dupPairs.length} duplicate${dupPairs.length === 1 ? "" : "s"} · ${unused.length} unused (${scope === "year" ? "whole year" : "this semester"})</span>
+        </div>
+        <button type="button" class="btn small" id="subAuditToggle">${min ? "Show" : "Minimise"}</button>
+      </div>
+      ${min ? "" : `
+        <div class="row" style="gap:8px; margin:8px 0 10px; align-items:flex-end">
+          <label style="max-width:170px"><span>Check unused across</span>
+            <select id="saScope">
+              <option value="year" ${scope === "year" ? "selected" : ""}>Whole year (${esc(P().academicYear)})</option>
+              <option value="semester" ${scope === "semester" ? "selected" : ""}>This semester (${esc(P().semester)})</option>
+            </select>
+          </label>
+          <label style="max-width:150px"><span>Grade</span>
+            <select id="saGrade">
+              <option value="all" ${grFilter === "all" ? "selected" : ""}>All grades</option>
+              ${P().grades.map((g) => `<option value="${esc(g)}" ${grFilter === g ? "selected" : ""}>${esc(g)}</option>`).join("")}
+            </select>
+          </label>
+          <span class="small muted" style="padding-bottom:8px">Rename merges marks into the new name; Delete removes unused rows from SharePoint (goes to Recycle Bin).</span>
+        </div>
+        ${dupPairs.length ? `
+          <div class="table-wrap" style="margin-bottom:10px"><table>
+            <thead><tr><th>Grade</th><th>Subject A</th><th>Subject B</th><th>Match</th><th>Actions</th></tr></thead>
+            <tbody>${dupPairs.map(({ grade, a, b, kind }) => {
+              const ua = subjectUsageCounts(grade, a.f.Title), ub = subjectUsageCounts(grade, b.f.Title);
+              return `<tr>
+                <td><b>${esc(grade)}</b></td>
+                <td>${esc(a.f.Title)} <span class="small muted">(${ua.year} yr${a.f.PrintsOnCard === false ? " · hidden" : ""})</span></td>
+                <td>${esc(b.f.Title)} <span class="small muted">(${ub.year} yr${b.f.PrintsOnCard === false ? " · hidden" : ""})</span></td>
+                <td><span class="badge warn">${esc(kind)}</span></td>
+                <td style="white-space:nowrap">
+                  <button class="btn small" data-saren="${a.id}">Rename A</button>
+                  <button class="btn small" data-saren="${b.id}">Rename B</button>
+                  ${ua.year === 0 && ua.goals === 0 ? `<button class="btn small danger" data-sadel="${a.id}">Delete A</button>` : ""}
+                  ${ub.year === 0 && ub.goals === 0 ? `<button class="btn small danger" data-sadel="${b.id}">Delete B</button>` : ""}
+                </td>
+              </tr>`;
+            }).join("")}</tbody>
+          </table></div>` : ""}
+        ${unused.length ? `
+          <div class="table-wrap"><table>
+            <thead><tr><th>Grade</th><th>Unused subject (${scope === "year" ? "0 marks all year" : "0 marks this semester"})</th><th>Status</th><th></th></tr></thead>
+            <tbody>${unused.map(({ s, u }) => `<tr>
+              <td><b>${esc(s.f.Grade)}</b></td>
+              <td>${esc(s.f.Title)}${u.ever > 0 ? ` <span class="small muted">(${u.ever} archived row${u.ever === 1 ? "" : "s"} in past year)</span>` : ""}</td>
+              <td>${s.f.PrintsOnCard === false ? `<span class="badge">Hidden</span>` : `<span class="badge info">Shown</span>`}</td>
+              <td style="white-space:nowrap">
+                <button class="btn small" data-saren="${s.id}">Rename</button>
+                <button class="btn small" data-sahide="${s.id}">${s.f.PrintsOnCard === false ? "Show" : "Hide"}</button>
+                ${u.year === 0 && u.goals === 0 ? `<button class="btn small danger" data-sadel="${s.id}">Delete</button>` : `<span class="small muted" title="Has rows in the other semester of this year">Used other sem</span>`}
+              </td>
+            </tr>`).join("")}</tbody>
+          </table></div>` : `<p class="small muted" style="margin:6px 0 0">No unused subjects found for this filter.</p>`}
+      `}`;
+
+    $("#subAuditToggle", box).onclick = () => { S.subAuditMin = !S.subAuditMin; drawSubjectAudit(); };
+    if (min) return;
+    $("#saScope", box).onchange = (e) => { S.subAuditScope = e.target.value; drawSubjectAudit(); };
+    $("#saGrade", box).onchange = (e) => { S.subAuditGrade = e.target.value; drawSubjectAudit(); };
+    $$("[data-saren]", box).forEach((b) => (b.onclick = async () => {
+      const item = S.subjects.find((s) => s.id === b.dataset.saren);
+      if (!item) return;
+      const to = (prompt(`Rename ${item.f.Grade} "${item.f.Title}" to:\n\nIf you enter an existing subject's exact name, marks merge into it cleanly.`, item.f.Title) || "").replace(/\s+/g, " ").trim();
+      if (!to || to === item.f.Title) return;
+      await runRename(item.f.Grade, item.f.Title, to);
+    }));
+    $$("[data-sahide]", box).forEach((b) => (b.onclick = async () => {
+      const item = S.subjects.find((s) => s.id === b.dataset.sahide);
+      if (!item) return;
+      const next = item.f.PrintsOnCard === false;
+      try {
+        await graph("PATCH", `${itemsUrl(L.subjects)}/${item.id}/fields`, { PrintsOnCard: next });
+        item.f.PrintsOnCard = next;
+        drawSubjects();
+        flash("ok", `${item.f.Grade} "${item.f.Title}" ${next ? "shown" : "hidden"}.`);
+      } catch (e) { flash("error", e.message); }
+    }));
+    $$("[data-sadel]", box).forEach((b) => (b.onclick = async () => {
+      const item = S.subjects.find((s) => s.id === b.dataset.sadel);
+      if (item) await deleteUnusedSubject(item);
+    }));
+  };
+
   $("#mgGrade").onchange = (e) => { S.mgGrade = e.target.value; drawSubjects(); };
   drawSubjects();
 
@@ -2869,9 +3072,11 @@ async function applyPermissions(specs, staffEmails, out) {
 // PDE is finalised. The tab shows the agreed flow as a map, then the live sections.
 function viewPde(main) {
   const showAnalytics = isLeader() || headGrades().length > 0 || Boolean(deptCfg()) || viewGrades().length > 0;
+  const showGoalBank = isAdmin() || Boolean(deptCfg()) || isLeader() || headGrades().length > 0;
   const secs = [
     ...(showAnalytics ? [["analytics", "Analytics"]] : []),
     ["goals", "Bobae goals (live)"],
+    ...(showGoalBank ? [["goalbank", "Goal Bank"]] : []),
     ["cards", "Behaviour cards"],
     ["map", "How PDE works"],
   ];
@@ -2881,11 +3086,14 @@ function viewPde(main) {
     <div class="row" style="gap:6px;margin-bottom:14px">${secs.map(([k, n]) => `<button class="btn small ${k === sec ? "primary" : ""}" data-pde="${k}">${n}</button>`).join("")}</div>
     ${sec === "analytics" ? `<div id="pdeAnalytics"></div>`
       : sec === "map" ? `<div id="pdeFlow"></div>`
-      : sec === "goals" ? `<div id="pdeGoals"></div>` : `<div id="pdeCards"></div>`}`;
+      : sec === "goals" ? `<div id="pdeGoals"></div>`
+      : sec === "goalbank" ? `<div id="pdeGoalBank"></div>`
+      : `<div id="pdeCards"></div>`}`;
   $$("[data-pde]", main).forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.pdeSec = b.dataset.pde; render(); window.scrollTo(0, 0); }));
   if (sec === "analytics" && typeof mountPdeAnalytics === "function") mountPdeAnalytics($("#pdeAnalytics"), { context: "pde" });
   if (sec === "map") mountPdeFlowGuide($("#pdeFlow"), showAnalytics);
   if (sec === "goals") viewPdeGoals($("#pdeGoals"));
+  if (sec === "goalbank" && typeof viewPdeGoalBank === "function") viewPdeGoalBank($("#pdeGoalBank"));
   if (sec === "cards") viewPdeCards($("#pdeCards"));
 }
 
@@ -2894,33 +3102,33 @@ function mountPdeFlowGuide(box, showAnalytics) {
   const myTabs = new Map(tabsFor());
   const steps = [
     {
-      id: "p1", color: "fc-teal", title: "1. Set goals",
-      text: "Start of the semester: target score + goal + action plan for each core subject. G6–12 & ZSA students write their own; advisors enter goals for G1–5.",
+      id: "p1", color: "fc-teal", title: "1. Set SMART goals",
+      text: "Bobaes in G6–12 & ZSA pick syllabus-aligned goals from their Subject Goal Bank (AO1–AO3 for Cambridge Science) with an EAL-friendly SMART coach and monthly check-ins; advisors enter goals for G1–5.",
       note: "Live now",
       pdeSec: "goals", btnLabel: "Open Bobae goals →",
     },
     {
-      id: "p2", color: "fc-blue", title: "2. Teacher agrees & supports",
-      text: "The subject teacher reviews each goal, adds how they will help the student, and writes feedback through the semester.",
+      id: "p2", color: "fc-blue", title: "2. Teacher reviews & supports",
+      text: "Subject teachers and HODs review each SMART goal and action plan, set a progress status (Approved, On track, Needs revision, Goal met, Exceeded), and add support feedback.",
       pdeSec: "goals", btnLabel: "Open Bobae goals →",
     },
     {
       id: "p3", color: "fc-navy", title: "3. Track progress & cards",
-      text: "Scores are compared against targets across grades, while teachers log green and yellow behaviour cards and advisors follow up with students off track.",
+      text: "Scores are compared against targets across grades, while teachers log green and yellow behaviour cards and advisors follow up with bobaes off track.",
       pdeSec: showAnalytics ? "analytics" : "cards",
       btnLabel: showAnalytics ? "Open PDE Analytics →" : "Open Behaviour cards →",
     },
     {
       id: "p4", color: "fc-green", title: "4. PDE & behaviour awards",
-      text: "Goal Master, Excellence and Resilience (chosen by advisors), plus Green Card, English Token and Excellent Behaviour awards go into the Awards tab and onto the report card.",
+      text: "Goal Master, Excellence and Resilience (with live eligibility hints), plus Green Card, English Token and Excellent Behaviour awards flow straight into Awards and report cards.",
       tab: "awards", btnLabel: "Open Awards →",
     },
   ];
   const goodToKnow = [
-    ["Bobae goals are live now", "G6–12 and ZSA students sign in with their school Microsoft account; advisors enter goals for G1–5."],
-    ["Own secure SharePoint site", "PDE lives on its own private site — each student sees only their own goals and their own behaviour cards."],
+    ["SMART Goals & Cambridge AOs", "Science subjects pre-load Cambridge IGCSE (0610/0620/0625) and AS/A-Level (9700/9701/9702) AO1–AO3 objectives on a monthly rotation. HODs can paste or edit Goal Banks per grade and subject in PDE → Goal Bank."],
+    ["Own secure SharePoint site", "PDE lives on its own private site — each bobae sees only their own goals and their own behaviour cards."],
     ["Yellow & green cards", "Teachers record green and yellow cards visually; advisors enter Final semester totals and confirm eligible Green Card (Bronze 25, Silver 50, Gold 75, Platinum 150), English Token, and Excellent Behaviour awards."],
-    ["One semester at a time", "Targets, progress and behaviour-card counts reset at the start of each semester."],
+    ["One semester at a time", "Targets, monthly goal history and behaviour-card counts reset cleanly at the start of each semester."],
   ];
   const jumpHtml = (st) => {
     if (st.pdeSec) return `<button type="button" class="flow-go" data-go-pde="${esc(st.pdeSec)}">${esc(st.btnLabel)}</button>`;
@@ -2998,7 +3206,7 @@ function flowGuideData(fp) {
         { id: "r2", color: "fc-blue", title: "2. Marks & comments",
           text: mid
             ? "My classes tab — enter Midterm scores, behaviour and PTC remarks. Primary PE & Electives only show if entered."
-            : "My classes tab — enter marks, behaviour and report comments for every student. This is the main part.",
+            : "My classes tab — enter marks, behaviour and report comments for every bobae. This is the main part.",
           tab: "classes" },
         { id: "r3", color: "fc-green", title: "3. Awards & service points",
           text: mid
@@ -3024,7 +3232,7 @@ function flowGuideData(fp) {
           : "One click per grade — nothing for teachers to print or build. Transcripts (G9–12) are built from the same marks, so enter them carefully.",
         tab: mid ? "advisor" : "export",
       },
-      pde: "Students G6–12 enter their goals on the PDE page; advisors enter for G1–5. PDE results feed the PDE awards (Goal Master, Excellence, Resilience).",
+      pde: "Bobaes in G6–12 & ZSA set SMART goals on the PDE page (with Cambridge AOs for Science); advisors enter goals for G1–5. PDE results feed the PDE awards (Goal Master, Excellence, Resilience).",
       roles: [
         ["Teachers", "classes, marks & comments, awards."],
         ["Advisors", mid ? "review their class, write PTC notes & print PTC sheets." : "review their class, go-ahead."],
@@ -3038,14 +3246,14 @@ function flowGuideData(fp) {
       sub: "You only enter the award — the app makes the certificate for you",
       steps: [
         { id: "a1", color: "fc-teal", title: "1. You enter the award",
-          text: "Awards tab: pick the student → Category (the broad group) → the award name under it. The certificate type is already set — don't change it.",
+          text: "Awards tab: pick the bobae → Category (the broad group) → the award name under it. The certificate type is already set — don't change it.",
           note: mid ? "Midterm: Upper School shows Honours & High Honours only; Primary shows all categories." : "",
           tab: "awards",
           branch: { id: "a1b", color: "fc-purple", title: "Service points",
             text: "Same Awards tab — just enter a number (like 16) or Gold / Silver / Bronze. They also go on the report card.",
             tab: "awards" } },
         { id: "a2", color: "fc-blue", title: "2. It lands on the report card",
-          text: "Awards and service points appear on the student's report card automatically. Nothing extra to do at report card time.",
+          text: "Awards and service points appear on the bobae's report card automatically. Nothing extra to do at report card time.",
           tab: mid ? "advisor" : "export" },
         { id: "a3", color: "fc-navy", title: "3. The certificate is generated",
           text: "One school style for every subject and event. Ready on the Certificates tab.",
@@ -3173,8 +3381,8 @@ function viewHelp(main) {
     <h1>Help</h1>
     <div id="helpFlow"></div>
     <div class="card"><h3>Entering marks</h3><ol class="steps small">
-      <li><b>My classes → + Add a class</b>. Pick the grade and subject. Untick students who don't take it. For split groups (e.g. Chinese levels) type the group name.</li>
-      <li>Type a score (60–100 — 60 is the pass mark at WZFS), press <b>Enter</b> to move to the next student. Pick behaviour 1–4 and add a short remark if you like.</li>
+      <li><b>My classes → + Add a class</b>. Pick the grade and subject. Untick bobaes who don't take it. For split groups (e.g. Chinese levels) type the group name.</li>
+      <li>Type a score (60–100 — 60 is the pass mark at WZFS), press <b>Enter</b> to move to the next bobae. Pick behaviour 1–4 and add a short remark if you like.</li>
       <li>Every change saves on its own. "Saved ✓" appears at the end of the row.</li>
       <li>When the class is finished, press <b>Submit to advisor</b>.</li></ol></div>
     <div class="card"><h3>Who can see what</h3><ul class="small">

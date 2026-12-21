@@ -370,7 +370,7 @@ function edAggregate(grades) {
     const gL4 = byGrade.find((x) => x.pde && x.pde.l4 > 0);
     bottlenecks.push({
       sev: "bad",
-      title: `${pdeSummary.l4Blocked} student${pdeSummary.l4Blocked === 1 ? "" : "s"} with a PDE Level 4 note`,
+      title: `${pdeSummary.l4Blocked} Bobae${pdeSummary.l4Blocked === 1 ? "" : "s"} with a PDE Level 4 note`,
       meta: `Level 4 records pause English Token award eligibility`,
       seg: "pde", grade: gL4 ? gL4.g : "", filter: "all",
     });
@@ -476,7 +476,7 @@ function edAcademicChartSvg(byGrade, hasMidCompare, selectedGrade) {
     <div class="ed-legend">
       ${hasMidCompare ? `<span><i style="background:var(--muted);opacity:.45"></i>Midterm avg</span><span><i style="background:var(--accent)"></i>Final avg</span>` : `<span><i style="background:var(--accent)"></i>Current period average</span>`}
       <span><i style="background:var(--warn)"></i>60% WZFS pass benchmark</span>
-      <span style="margin-left:auto">Click any grade bar to inspect students</span>
+      <span style="margin-left:auto">Click any grade bar to inspect Bobaes</span>
     </div>`;
 }
 
@@ -547,7 +547,7 @@ function edPdeCardsChartSvg(byGrade, selectedGrade) {
     <div class="ed-legend">
       <span><i style="background:var(--ok)"></i>Green cards</span>
       <span><i style="background:var(--warn)"></i>Yellow cards</span>
-      <span style="margin-left:auto">Click a grade to inspect students</span>
+      <span style="margin-left:auto">Click a grade to inspect Bobaes</span>
     </div>`;
 }
 
@@ -585,7 +585,7 @@ function edPdeGoalsChartSvg(byGrade, selectedGrade) {
   }).join("");
   return `<div class="ed-chart-wrap"><svg class="ed-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="PDE Target vs Current Score by grade">${grid}${bars}</svg></div>
     <div class="ed-legend">
-      <span><i style="background:var(--muted);opacity:.45"></i>Student Goal Target avg</span>
+      <span><i style="background:var(--muted);opacity:.45"></i>Bobae Goal Target avg</span>
       <span><i style="background:var(--accent)"></i>Current Core avg</span>
       <span><i style="background:var(--ok)"></i>Meeting / exceeding target</span>
     </div>`;
@@ -666,7 +666,7 @@ function edRenderOverview(data) {
       <section class="ed-panel">
         <div class="ed-panel-head">
           <h2>School Readiness &amp; Health Matrix</h2>
-          <span class="ed-panel-sub">Click any grade row to inspect students</span>
+          <span class="ed-panel-sub">Click any grade row to inspect Bobaes</span>
         </div>
         ${matrixHtml}
       </section>
@@ -892,7 +892,7 @@ function edRenderTranscripts(data) {
 
   return `
     <div class="ed-stat-strip">
-      <div class="ed-stat"><div class="k">${esc(T.focusLabel)} Students</div><div class="v">${T.totHs}</div><div class="s">High School transcript cohort</div></div>
+      <div class="ed-stat"><div class="k">${esc(T.focusLabel)} Bobaes</div><div class="v">${T.totHs}</div><div class="s">High School transcript cohort</div></div>
       <div class="ed-stat"><div class="k">Ready to Print</div><div class="v ${T.readyPct === 100 ? "ed-sev-ok" : ""}">${T.totReady} / ${T.totHs}</div><div class="s">${T.readyPct}% complete</div></div>
       <div class="ed-stat"><div class="k">Missing Prior Years</div><div class="v ${T.totMissPrior ? "ed-sev-warn" : "ed-sev-ok"}">${T.totMissPrior}</div><div class="s">Need pre-2026 G9–G11 history</div></div>
       <div class="ed-stat"><div class="k">Missing Details / Credits</div><div class="v ${T.totMissFix ? "ed-sev-bad" : "ed-sev-ok"}">${T.totMissFix}</div><div class="s">Gender, grad date, or credit rules</div></div>
@@ -917,7 +917,7 @@ function edRenderTranscripts(data) {
         </div>
         <div class="table-wrap" style="margin-bottom:0">
           <table class="ed-matrix">
-            <thead><tr><th>Grade</th><th class="num">Students</th><th class="num">Ready</th><th class="num">Missing Yrs</th><th class="num">Fix Details</th><th class="num">Avg GPA</th></tr></thead>
+            <thead><tr><th>Grade</th><th class="num">Bobaes</th><th class="num">Ready</th><th class="num">Missing Yrs</th><th class="num">Fix Details</th><th class="num">Avg GPA</th></tr></thead>
             <tbody>
               ${T.trByGrade.map((r) => `<tr data-ed-grade="${esc(r.g)}" class="${ED.grade === r.g ? "ed-row-sel" : ""}">
                 <td><b>${esc(r.g)}</b></td>
@@ -934,14 +934,14 @@ function edRenderTranscripts(data) {
       <section class="ed-panel">
         <div class="ed-panel-head">
           <h2>Cumulative GPA Distribution (4.0 Scale)</h2>
-          <span class="ed-panel-sub">${T.gpaCount} student${T.gpaCount === 1 ? "" : "s"} with computed GPA</span>
+          <span class="ed-panel-sub">${T.gpaCount} Bobae${T.gpaCount === 1 ? "" : "s"} with computed GPA</span>
         </div>
         ${T.gpaCount ? T.gpaBands.map((b) => `<div class="ed-hbar-row" style="grid-template-columns: 110px 1fr 72px">
           <span class="ed-hbar-label">${esc(b.label)}</span>
           <div class="ed-hbar-track"><div class="ed-hbar-fill" style="width:${edPct(b.count, maxBand)}%;background:${b.color}"></div></div>
           <span class="ed-hbar-val">${b.count} (${edPct(b.count, T.gpaCount)}%)</span>
         </div>`).join("") : `<p class="small muted">No final High School marks or historical records computed yet. Reminder: Midterm scores do not count toward transcripts until Final marks are entered.</p>`}
-        <p class="small muted" style="margin:12px 0 0">Click any High School grade on the left to inspect each student's transcript status and GPA.</p>
+        <p class="small muted" style="margin:12px 0 0">Click any High School grade on the left to inspect each Bobae's transcript status and GPA.</p>
       </section>
     </div>`;
 }
@@ -959,7 +959,7 @@ function edRenderPde(data) {
     <div class="ed-stat-strip">
       <div class="ed-stat"><div class="k">Goals Set</div><div class="v">${Pde.goalPct}%</div><div class="s">${Pde.set} / ${Pde.slots} subject goals</div></div>
       <div class="ed-stat"><div class="k">Target vs. Current</div><div class="v">${Pde.avgCur !== null ? `${Pde.avgCur.toFixed(1)}%` : "–"}</div><div class="s">${Pde.avgT !== null ? `Target ${Pde.avgT.toFixed(1)}%${Pde.delta !== null ? ` (${Pde.delta >= 0 ? "+" : ""}${Pde.delta.toFixed(1)})` : ""}` : "No targets yet"}</div></div>
-      <div class="ed-stat"><div class="k">Green Cards</div><div class="v ed-sev-ok">${Pde.green}</div><div class="s">${Pde.greenQualified} students at award tier</div></div>
+      <div class="ed-stat"><div class="k">Green Cards</div><div class="v ed-sev-ok">${Pde.green}</div><div class="s">${Pde.greenQualified} Bobaes at award tier</div></div>
       <div class="ed-stat"><div class="k">Yellow Cards</div><div class="v ${Pde.yellow ? "ed-sev-warn" : "ed-sev-ok"}">${Pde.yellow}</div><div class="s">L2: ${Pde.l2} · L3: ${Pde.l3} · L4: ${Pde.l4}</div></div>
       <div class="ed-stat"><div class="k">Zero-Yellow Behaviour</div><div class="v">${Pde.exBehPct}%</div><div class="s">${Pde.tokenQualified} English Token qualified</div></div>
     </div>
@@ -968,7 +968,7 @@ function edRenderPde(data) {
       <section class="ed-panel">
         <div class="ed-panel-head">
           <h2>Goal Target vs. Current Core Average</h2>
-          <span class="ed-panel-sub">Green bars meet or exceed student goals</span>
+          <span class="ed-panel-sub">Green bars meet or exceed Bobae goals</span>
         </div>
         ${edPdeGoalsChartSvg(data.byGrade, ED.grade)}
       </section>
@@ -994,7 +994,7 @@ function edRenderPde(data) {
       <section class="ed-panel">
         <div class="ed-panel-head">
           <h2>PDE Watchlist</h2>
-          <span class="ed-panel-sub">${Pde.watch.length} student${Pde.watch.length === 1 ? "" : "s"} needing follow-up</span>
+          <span class="ed-panel-sub">${Pde.watch.length} Bobae${Pde.watch.length === 1 ? "" : "s"} needing follow-up</span>
         </div>
         ${Pde.watch.length ? `<div class="table-wrap" style="margin-bottom:0; max-height:240px; overflow-y:auto">
           <table class="ed-matrix">
@@ -1009,7 +1009,7 @@ function edRenderPde(data) {
               </tr>`).join("")}
             </tbody>
           </table>
-        </div>` : `<p class="small ed-sev-ok" style="margin:0">No students currently on the PDE watchlist.</p>`}
+        </div>` : `<p class="small ed-sev-ok" style="margin:0">No Bobaes currently on the PDE watchlist.</p>`}
       </section>
     </div>`;
 }
@@ -1062,12 +1062,12 @@ function edRenderDrillDown(data, g) {
       </div>
 
       <div class="row no-print" style="margin-bottom:10px; align-items:center">
-        <div class="ed-tabs" role="group" aria-label="Filter students">
+        <div class="ed-tabs" role="group" aria-label="Filter Bobaes">
           <button type="button" data-ed-sf="all" aria-pressed="${ED.stuFilter === "all"}">All (${sum.n})</button>
           <button type="button" data-ed-sf="concerns" aria-pressed="${ED.stuFilter === "concerns"}">Flagged ⚑ (${new Set(rows.filter((r) => r.f.Concern).map((r) => r.f.StudentID)).size})</button>
           <button type="button" data-ed-sf="missing" aria-pressed="${ED.stuFilter === "missing"}">Missing marks / comment</button>
         </div>
-        <input type="search" id="edStuSearch" placeholder="Find student in ${esc(g)}…" value="${esc(ED.stuSearch)}" style="max-width:240px; margin-left:auto">
+        <input type="search" id="edStuSearch" placeholder="Find Bobae in ${esc(g)}…" value="${esc(ED.stuSearch)}" style="max-width:240px; margin-left:auto">
       </div>
 
       <div class="table-wrap" style="margin-bottom:0">
@@ -1109,7 +1109,7 @@ function edRenderDrillDown(data, g) {
                 ${showTrCol ? `<td class="small" style="white-space:nowrap">${trRec ? (trRec.ready ? `<span class="ed-sev-ok"><b>Ready</b></span>` : trRec.missingPrior.length ? `<span class="ed-sev-warn">Miss G${trRec.missingPrior.join(",G")}</span>` : `<span class="ed-sev-bad">Fix details</span>`) + (trRec.cumGpa !== null ? `<div class="muted">GPA ${trRec.cumGpa.toFixed(2)}</div>` : "") : "–"}</td>` : ""}
                 ${canEditComment ? `<td class="rowstate"></td>` : ""}
               </tr>`;
-            }).join("") || `<tr><td colspan="7" class="muted">No students match this filter.</td></tr>`}
+            }).join("") || `<tr><td colspan="7" class="muted">No Bobaes match this filter.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -1120,7 +1120,7 @@ function edRenderDrillDown(data, g) {
 function viewExecutiveDashboard(main) {
   const allScope = edScopeGrades();
   if (!allScope.length) {
-    main.innerHTML = `<p class="muted">No grades with students are assigned to your view yet.</p>`;
+    main.innerHTML = `<p class="muted">No grades with Bobaes are assigned to your view yet.</p>`;
     return;
   }
 

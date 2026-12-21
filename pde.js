@@ -32,7 +32,9 @@ const PD = () => ({
   ...(C.pde || {}), ...((S.settings && S.settings.pde) || {}),
 });
 const selfEntryGrades = () => P().grades.filter((g) => !PD().advisorEntryGrades.includes(g));
-S.pde = { siteId: "", siteUrl: "", lists: {}, goals: [], students: [], cards: [], subjects: {}, settingsItem: null, err: null, loaded: false, loading: false };
+S.pde = { siteId: "", siteUrl: "", lists: {}, goals: [], students: [], cards: [], subjects: {}, settingsItem: null, goalBank: {}, goalBankItem: null, err: null, loaded: false, loading: false };
+S.sgOpenKey = S.sgOpenKey || "";
+S.sgBankSel = S.sgBankSel || "";
 S.pdeCardSel = S.pdeCardSel || new Set();
 S.pdeCardForm = S.pdeCardForm || { type: "Green", count: 1, level: 1, reason: "", date: "" };
 S.pdeCardMode = S.pdeCardMode || "picker";
@@ -77,8 +79,11 @@ async function loadPde(forceFresh = false) {
       throw e;
     }
     S.pde.settingsItem = settings.find((x) => x.f.Title === "subjects") || null;
+    S.pde.goalBankItem = settings.find((x) => x.f.Title === "goalBank") || null;
     let js = {}; try { js = S.pde.settingsItem ? JSON.parse(S.pde.settingsItem.f.Json || "{}") : {}; } catch (_) {}
-    S.pde.subjects = js.grades || {}; S.pde.term = js.academicYear ? { academicYear: js.academicYear, semester: js.semester } : null;
+    let gb = {}; try { gb = S.pde.goalBankItem ? JSON.parse(S.pde.goalBankItem.f.Json || "{}") : {}; } catch (_) {}
+    S.pde.subjects = js.grades || {}; S.pde.goalBank = gb && typeof gb === "object" ? gb : {};
+    S.pde.term = js.academicYear ? { academicYear: js.academicYear, semester: js.semester } : null;
     // Bobaes can't read the marks site's settings, so the current term travels with the PDE settings.
     if (S.studentMode !== false && S.pde.term && !S.settingsItem) S.settings = { ...S.settings, ...S.pde.term };
     S.pde.goals = goals.filter((x) => inTerm(x.f));
@@ -97,48 +102,44 @@ async function tryStudentMode() {
   return true;
 }
 const goalOf = (studentId, subject) => S.pde.goals.find((g) => g.f.StudentID === studentId && g.f.Subject === subject);
-const pdeSubjectsFor = (grade) => S.pde.subjects[grade] || [];
+const isPdeCoreName = (subject) => new RegExp(PD().coreSubjects, "i").test(String(subject || ""));
+function pdeSubjectsFor(grade) {
+  const saved = S.pde.subjects[grade] || [];
+  // In bobae-only login, S.subjects isn't loaded so rely directly on PDE Settings
+  if (!S.subjects || !S.subjects.length) return saved;
+  const hidden = new Set(S.subjects.filter((s) => s.f.Grade === grade && s.f.PrintsOnCard === false).map((s) => lc(s.f.Title)));
+  const goalSet = new Set(S.pde.goals.filter((g) => g.f.Grade === grade).map((g) => lc(g.f.Subject)));
+  const out = [];
+  const seen = new Set();
+  const push = (sub) => {
+    const clean = String(sub || "").trim();
+    if (!clean || seen.has(lc(clean))) return;
+    seen.add(lc(clean));
+    out.push(clean);
+  };
+  // Keep saved PDE subjects unless explicitly hidden and unused by goals
+  for (const sub of saved) {
+    if (hidden.has(lc(sub)) && !goalSet.has(lc(sub))) continue;
+    push(sub);
+  }
+  // Always include live active core classes & active core Subjects (e.g. renamed Maths courses)
+  if (typeof allMarks === "function") {
+    for (const r of allMarks()) {
+      if (classGradeOf(r) === grade && isPdeCoreName(r.f.Subject) && !hidden.has(lc(r.f.Subject))) push(r.f.Subject);
+    }
+  }
+  for (const s of S.subjects) {
+    if (s.f.Grade === grade && s.f.PrintsOnCard !== false && s.f.SubjectType !== "II" && isPdeCoreName(s.f.Title)) push(s.f.Title);
+  }
+  return out;
+}
 
 // One goal editor card. who = "bobae" | "advisor" (G1–G5) | "view"
 function goalCard(st, subject, who) {
-  const g = goalOf(st.Title, subject), f = g ? g.f : {};
-  const ro = who === "view";
-  const id = `${st.Title}|${subject}`.replace(/[^\w|-]/g, "_");
-  return `<div class="card goal-card" data-sub="${esc(subject)}" data-sid="${esc(st.Title)}" style="margin:0">
-    <div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">${esc(subject)}</h3>
-      ${g ? `<span class="badge ok">Saved</span>` : `<span class="badge">Not set yet</span>`}</div>
-    <label style="margin-top:8px"><span>Target score (0–100)</span><input class="g-target" inputmode="decimal" style="max-width:120px" value="${blank(f.TargetScore) ? "" : esc(f.TargetScore)}" ${ro ? "disabled" : ""} id="t_${id}"></label>
-    <label style="margin-top:8px"><span>My goal (one sentence)</span><input class="g-goal" maxlength="${PD().goalMax}" value="${esc(f.Goal || "")}" ${ro ? "disabled" : ""} placeholder="e.g. Improve my essay writing so I reach 85% by the final exam"></label>
-    <label style="margin-top:8px"><span>My action plan: what I will do, and how my teacher will help</span><textarea class="g-plan" rows="3" maxlength="${PD().planMax}" ${ro ? "disabled" : ""} placeholder="e.g. Write one paragraph every week and ask my teacher for feedback">${esc(f.ActionPlan || "")}</textarea></label>
-    ${f.TeacherFeedback ? `<div class="notice" style="margin:8px 0 0"><b>Teacher's feedback</b>${f.FeedbackBy ? ` <span class="muted small">(${esc(f.FeedbackBy)})</span>` : ""}<br>${esc(f.TeacherFeedback)}</div>` : ""}
-    ${ro ? "" : `<p style="margin:10px 0 0"><button class="btn primary small g-save">Save</button> <span class="small muted g-state"></span></p>`}
-  </div>`;
+  return sgGoalCardHtml(st, subject, who);
 }
-function bindGoalCards(root, enteredBy) {
-  $$(".goal-card", root).forEach((card) => {
-    const btn = $(".g-save", card); if (!btn) return;
-    btn.onclick = async () => {
-      const st = S.studentMode && !S.viewAs ? S.student : (studentById(card.dataset.sid)?.f || S.student);
-      const subject = card.dataset.sub, state = $(".g-state", card);
-      const t = $(".g-target", card).value.trim(), n = Number(t);
-      if (t !== "" && (!Number.isFinite(n) || n < 0 || n > 100)) { state.textContent = "Target must be 0–100"; state.style.color = "var(--bad)"; return; }
-      const fields = { TargetScore: t === "" ? null : Math.round(n * 10) / 10, Goal: $(".g-goal", card).value.trim(), ActionPlan: $(".g-plan", card).value.trim() };
-      if (fields.TargetScore === null && !fields.Goal && !fields.ActionPlan) { state.textContent = "Write a target, goal or plan first"; return; }
-      btn.disabled = true; state.style.color = ""; state.textContent = "Saving…";
-      try {
-        const g = goalOf(st.Title, subject);
-        if (g) { await graph("PATCH", `${pdeItems("goals")}/${g.id}/fields`, fields); Object.assign(g.f, fields); }
-        else {
-          const it = await graph("POST", pdeItems("goals"), { fields: { Title: `${st.CalledName || st.FullName} – ${subject}`, StudentID: st.Title, Email: lc(st.Email), FullName: st.FullName,
-            CalledName: st.CalledName || "", Grade: st.Grade, Subject: subject, ...term(), EnteredBy: enteredBy, ...fields } });
-          S.pde.goals.push(norm(it));
-        }
-        state.textContent = "Saved ✓"; const b = $(".badge", card); b.className = "badge ok"; b.textContent = "Saved";
-        const counter = $("#goalCount"); if (counter) counter.textContent = `${pdeSubjectsFor(st.Grade).filter((s) => goalOf(st.Title, s)).length} / ${pdeSubjectsFor(st.Grade).length}`;
-      } catch (e) { state.style.color = "var(--bad)"; state.textContent = e.message; }
-      btn.disabled = false;
-    };
-  });
+function bindGoalCards(root, enteredBy, onAfterChange) {
+  sgBindGoalCards(root, enteredBy, onAfterChange);
 }
 
 // ── Bobae: My goals ─────────────────────────────────────────
@@ -149,26 +150,33 @@ function viewMyGoals(main) {
     if (!S.previewStudent || !studentById(S.previewStudent)) S.previewStudent = pool[0]?.f.Title || "";
     st = studentById(S.previewStudent)?.f;
   }
-  if (!st) { main.innerHTML = notice("warn", "No bobae to show."); return; }
+  if (!st) { main.innerHTML = notice("warn", "No Bobae to show."); return; }
   const subs = pdeSubjectsFor(st.Grade);
-  const done = subs.filter((s) => goalOf(st.Title, s)).length;
+  const doneRows = subs.map((s) => goalOf(st.Title, s)).filter(Boolean);
+  const done = doneRows.length;
+  const approvedOrMet = doneRows.filter((r) => ["approved", "in_progress", "met", "exceeded"].includes(parseGoalMeta(r.f).status)).length;
+  const needsUpdate = doneRows.filter((r) => parseGoalMeta(r.f).status === "revise").length;
   main.innerHTML = `
-    ${S.viewAs === "student" ? `<label class="no-print" style="max-width:320px;margin-bottom:12px"><span>Preview as bobae</span><select id="pvBobae">${selfEntryGrades().map((g) => { const r = rosterFor(g); return r.length ? `<optgroup label="${esc(g)}">${r.map((s) => `<option value="${esc(s.f.Title)}" ${s.f.Title === st.Title ? "selected" : ""}>${esc(s.f.CalledName || s.f.FullName)}</option>`).join("")}</optgroup>` : ""; }).join("")}</select></label>` : ""}
-    <h1>Hi ${esc(st.CalledName || st.FullName)} 👋</h1>
-    <p class="lede"><span class="badge info">${esc(P().semester)} ${esc(P().academicYear)}</span> ${esc(st.Grade)} · Set a goal for each subject and plan how you'll reach it. You can change it any time this semester.</p>
-    <div class="stats"><div class="stat"><div class="k">Goals set</div><div class="v" id="goalCount">${done} / ${subs.length}</div></div></div>
+    ${S.viewAs === "student" ? `<label class="no-print" style="max-width:320px;margin-bottom:12px"><span>Preview as Bobae</span><select id="pvBobae">${selfEntryGrades().map((g) => { const r = rosterFor(g); return r.length ? `<optgroup label="${esc(g)}">${r.map((s) => `<option value="${esc(s.f.Title)}" ${s.f.Title === st.Title ? "selected" : ""}>${esc(s.f.CalledName || s.f.FullName)}</option>`).join("")}</optgroup>` : ""; }).join("")}</select></label>` : ""}
+    <h1>Hi ${esc(st.CalledName || st.FullName)}</h1>
+    <p class="lede">${esc(P().semester)} ${esc(P().academicYear)} · ${esc(st.Grade)} · Set a clear goal and weekly action plan for each subject.</p>
+    <div class="stats">
+      <div class="stat"><div class="k">Goals set</div><div class="v" id="goalCount">${done} / ${subs.length}</div></div>
+      <div class="stat"><div class="k">Approved / Met</div><div class="v">${approvedOrMet}</div></div>
+      ${needsUpdate ? `<div class="stat"><div class="k">Needs update</div><div class="v" style="color:var(--warn)">${needsUpdate}</div></div>` : ""}
+    </div>
     ${!subs.length ? notice("warn", "Your subjects haven't been set up yet. Please tell your advisor.") : ""}
-    <div class="class-grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${subs.map((s) => goalCard(st, s, "bobae")).join("")}</div>
+    <div class="sg-grid">${subs.map((s) => goalCard(st, s, "bobae")).join("")}</div>
     ${myCardsHtml(st.Title)}
-    <p class="small muted" style="margin-top:14px">Only you, your teachers and your advisor can see your goals and your cards.</p>`;
-  bindGoalCards(main, "Bobae");
-  const pv = $("#pvBobae"); if (pv) pv.onchange = (e) => { S.previewStudent = e.target.value; render(); };
+    <p class="small muted" style="margin-top:14px">Only you, your teachers, and your advisor can see your goals and your behaviour cards.</p>`;
+  bindGoalCards(main, "Bobae", () => viewMyGoals(main));
+  const pv = $("#pvBobae"); if (pv) pv.onchange = (e) => { S.previewStudent = e.target.value; S.sgOpenKey = ""; render(); };
 }
 
 // ── Staff: Bobae goals (inside the PDE tab) ──────────────────
 function viewPdeGoals(box) {
   if (S.pde.loading && !S.pde.loaded) {
-    box.innerHTML = `<div class="card"><p class="small muted" style="margin:0">Loading bobae goals…</p></div>`;
+    box.innerHTML = `<div class="card"><p class="small muted" style="margin:0">Loading Bobae goals…</p></div>`;
     return;
   }
   if (!S.pde.loaded) {
@@ -177,12 +185,19 @@ function viewPdeGoals(box) {
       : "Bobae goals aren't open yet.");
     return;
   }
-  // 1) Subject teacher: my classes → goals for that subject + one feedback box each.
+  // 1) Subject teacher (or HOD for department classes): my classes → SMART goals + status assessment + feedback
   const myClasses = groupClasses(allMarks().filter((r) => r.by === S.me));
-  const teach = myClasses.map((c) => {
+  const d = deptCfg();
+  const extraDeptClasses = d
+    ? groupClasses(allMarks().filter((r) => r.by !== S.me && d.grades.includes(classGradeOf(r)) && deptMatch(d, r.f.Subject)))
+    : [];
+  const allTeachClasses = [...myClasses, ...extraDeptClasses];
+  const teach = allTeachClasses.map((c) => {
     const rows = c.rows.map((r) => ({ r, st: studentById(r.f.StudentID)?.f, g: goalOf(r.f.StudentID, c.subject) })).filter((x) => x.st);
-    return { c, rows, set: rows.filter((x) => x.g).length };
-  }).filter((x) => x.rows.length && x.rows.some((y) => pdeSubjectsFor(y.st.Grade).includes(x.c.subject)));
+    const assessed = rows.filter((x) => x.g && parseGoalMeta(x.g.f).status !== "pending").length;
+    return { c, rows, set: rows.filter((x) => x.g).length, assessed };
+  }).filter((x) => x.rows.length && x.rows.some((y) => pdeSubjectsFor(y.st.Grade).includes(x.c.subject) || isPdeCoreName(x.c.subject)));
+
   // 2) Advisor / head / leader: grade overview; advisors of G1–G5 enter goals on behalf.
   const grades = viewGrades();
   if (!S.pdeGrade || !grades.includes(S.pdeGrade)) S.pdeGrade = grades[0] || "";
@@ -190,58 +205,112 @@ function viewPdeGoals(box) {
   const onBehalf = PD().advisorEntryGrades.includes(g) && canAdvise(g);
   const mineOnly = headGrades().length && !S.pdeAllGrades;
   const ovGrades = mineOnly ? grades.filter((x) => headGrades().includes(x)) : grades;
-  const overview = ovGrades.map((x) => { const r = rosterFor(x), sb = pdeSubjectsFor(x);
+  const overview = ovGrades.map((x) => {
+    const r = rosterFor(x), sb = pdeSubjectsFor(x);
     const set = r.reduce((t, s) => t + sb.filter((y) => goalOf(s.f.Title, y)).length, 0);
-    return { g: x, n: r.length, subs: sb.length, set, slots: r.length * sb.length, full: r.filter((s) => sb.length && sb.every((y) => goalOf(s.f.Title, y))).length,
-      targets: S.pde.goals.filter((gl) => gl.f.Grade === x && !blank(gl.f.TargetScore)).map((gl) => Number(gl.f.TargetScore)) }; });
+    const assessed = r.reduce((t, s) => t + sb.filter((y) => { const gl = goalOf(s.f.Title, y); return gl && parseGoalMeta(gl.f).status !== "pending"; }).length, 0);
+    return {
+      g: x, n: r.length, subs: sb.length, set, assessed, slots: r.length * sb.length,
+      full: r.filter((s) => sb.length && sb.every((y) => goalOf(s.f.Title, y))).length,
+      targets: S.pde.goals.filter((gl) => gl.f.Grade === x && !blank(gl.f.TargetScore)).map((gl) => Number(gl.f.TargetScore)),
+    };
+  });
   const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
   const overviewHtml = grades.length > 1 ? `
       <div class="row" style="align-items:center;margin-top:18px"><h3 style="margin:0">${mineOnly ? `Your grades (${esc(ovGrades[0])}–${esc(ovGrades[ovGrades.length - 1])})` : "All grades"} at a glance</h3>
         ${headGrades().length && grades.length > headGrades().length ? `<button class="btn small" id="pdeAll" style="margin-left:auto">${mineOnly ? "Show all grades" : "Show only my grades"}</button>` : ""}</div>
-      <div class="table-wrap"><table><thead><tr><th>Grade</th><th>Advisor</th><th class="num">Bobaes</th><th class="num">Goals set</th><th style="width:22%">Progress</th><th class="num">All goals set</th><th class="num">Average target</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Grade</th><th>Advisor</th><th class="num">Bobaes</th><th class="num">Goals set</th><th class="num">Assessed</th><th style="width:20%">Progress</th><th class="num">All goals set</th><th class="num">Average target</th><th></th></tr></thead><tbody>
         ${overview.map((o) => `<tr ${o.g === g ? 'style="background:rgba(120,140,170,.12)"' : ""}><td><b>${esc(o.g)}</b></td><td class="small">${esc(advisorName(o.g))}</td><td class="num">${o.n}</td>
           <td class="num">${o.subs ? `${o.set} / ${o.slots}` : `<span class="muted small">No subjects set</span>`}</td>
+          <td class="num">${o.set ? `${o.assessed} / ${o.set}` : "–"}</td>
           <td>${o.subs ? `<div class="bar" title="${pct(o.set, o.slots)}%"><i style="width:${pct(o.set, o.slots)}%"></i></div><span class="small muted">${pct(o.set, o.slots)}%</span>` : ""}</td>
           <td class="num">${o.full} / ${o.n}</td><td class="num">${o.targets.length ? Math.round(o.targets.reduce((a, b) => a + b, 0) / o.targets.length) + "%" : "–"}</td>
           <td><button class="btn small" data-pgrade="${esc(o.g)}">Open</button></td></tr>`).join("")}
       </tbody></table></div>` : "";
+
+  const awardScopeGrades = g ? [g] : [...new Set(teach.map((x) => x.c.grade))];
+
   box.innerHTML = `
-    <h2>Bobae goals <span class="badge ok">Live</span></h2>
-    <p class="small muted">Goals bobaes have set this semester (${esc(P().semester)} ${esc(P().academicYear)}). G6–G12 and ZSA enter their own; advisors enter them for G1–G5.</p>
-    ${teach.length ? `<h3>Your classes</h3>${teach.map(({ c, rows, set }) => `
-      <details class="card" ${teach.length === 1 ? "open" : ""}><summary><b>${esc(c.grade)} · ${esc(subjectDisplay({ Subject: c.subject, ClassLevel: c.level }))}</b> <span class="badge ${set === rows.length ? "ok" : "warn"}">${set} of ${rows.length} goals set</span></summary>
-        <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Bobae</th><th class="num">Target</th><th>Goal and action plan</th><th style="width:34%">Your feedback (one line, saves when you leave the box)</th><th></th></tr></thead><tbody>
-          ${rows.map(({ st, g: gl }) => `<tr><td><b>${esc(st.CalledName || st.FullName)}</b><div class="small muted">${esc(st.Grade)}</div></td>
-            <td class="num">${gl && !blank(gl.f.TargetScore) ? esc(gl.f.TargetScore) + "%" : "–"}</td>
-            <td class="small">${gl ? `${esc(gl.f.Goal || "")}${gl.f.ActionPlan ? `<div class="muted">${esc(gl.f.ActionPlan)}</div>` : ""}` : `<span class="muted">Not set yet</span>`}</td>
-            <td>${gl ? `<textarea class="fb" data-gid="${gl.id}" rows="2" maxlength="${PD().feedbackMax}">${esc(gl.f.TeacherFeedback || "")}</textarea>` : ""}</td><td class="rowstate"></td></tr>`).join("")}
+    <div class="row" style="justify-content:space-between; align-items:center">
+      <div>
+        <h2 style="margin:0">Bobae SMART goals</h2>
+        <p class="small muted" style="margin:3px 0 0">${esc(P().semester)} ${esc(P().academicYear)} · G6–G12 and ZSA Bobaes build SMART goals and action plans; advisors enter goals for G1–G5.</p>
+      </div>
+    </div>
+    ${teach.length ? `<h3 style="margin-top:16px">${d ? "Your classes &amp; department classes" : "Your classes"}</h3>${teach.map(({ c, rows, set, assessed }) => `
+      <details class="card" ${teach.length === 1 ? "open" : ""}><summary><b>${esc(c.grade)} · ${esc(subjectDisplay({ Subject: c.subject, ClassLevel: c.level }))}</b> <span class="small muted" style="margin-left:8px">${set} of ${rows.length} set · ${assessed} assessed</span></summary>
+        <div class="table-wrap" style="margin-top:10px; margin-bottom:0"><table><thead><tr><th>Bobae</th><th class="num">Target</th><th>SMART goal &amp; action plan</th><th style="width:145px">Assessment</th><th style="width:28%">Teacher feedback</th><th></th></tr></thead><tbody>
+          ${rows.map(({ st, g: gl }) => {
+            const meta = gl ? parseGoalMeta(gl.f) : null;
+            const smartTxt = meta && meta.smart ? `${meta.smart.score}/5 SMART` : "";
+            return `<tr data-gid="${gl ? esc(gl.id) : ""}">
+              <td><b>${esc(st.CalledName || st.FullName)}</b><div class="small muted">${esc(st.Grade)}${meta ? ` · ${esc(meta.month)}` : ""}${smartTxt ? ` · ${esc(smartTxt)}` : ""}</div></td>
+              <td class="num">${gl && !blank(gl.f.TargetScore) ? esc(gl.f.TargetScore) + "%" : "–"}</td>
+              <td class="small">${gl ? `
+                ${meta.goals.length ? meta.goals.map((it) => `<div>${it.group && it.group !== "Focus" ? `<b>${esc(it.group)}:</b> ` : ""}${esc(it.custom || it.eal || it.syllabus)}</div>`).join("") : `<div>${esc(gl.f.Goal || "")}</div>`}
+                ${meta.cleanPlan ? `<div class="muted" style="margin-top:3px"><b>Plan:</b> ${esc(meta.cleanPlan)}</div>` : ""}
+                ${meta.helpNeeded ? `<div class="muted"><b>Help:</b> ${esc(meta.helpNeeded)}</div>` : ""}
+                ${meta.history.length ? `<details class="sg-hist" style="margin-top:4px"><summary>Past months (${meta.history.length})</summary>${meta.history.map((h) => `<div class="small muted">${esc(h.month)} (${esc(sgStatusObj(h.status).label)}): ${esc(sgSummarizeGoals(h.goals, 160))}</div>`).join("")}</details>` : ""}
+              ` : `<span class="muted">Not set yet</span>`}</td>
+              <td>${gl ? `<select class="sg-status" data-gid="${esc(gl.id)}" aria-label="Assessment status for ${esc(st.FullName)}">${SG_STATUSES.map((s) => `<option value="${esc(s.key)}" ${meta.status === s.key ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>` : ""}</td>
+              <td>${gl ? `<textarea class="fb" data-gid="${esc(gl.id)}" rows="2" maxlength="${PD().feedbackMax}" placeholder="One-line coaching note…">${esc(gl.f.TeacherFeedback || "")}</textarea>` : ""}</td>
+              <td class="rowstate"></td>
+            </tr>`;
+          }).join("")}
         </tbody></table></div></details>`).join("")}` : ""}
     ${overviewHtml}
     ${grades.length ? `
-      <h3 style="margin-top:18px" id="pdeGradeHead">${grades.length > 1 ? `${esc(g)}: each bobae` : "Grade overview"}</h3>
+      <h3 style="margin-top:18px" id="pdeGradeHead">${grades.length > 1 ? `${esc(g)}: each Bobae` : "Grade overview"}</h3>
       <div class="row" style="margin-bottom:10px"><label style="max-width:160px"><span>Grade</span><select id="pdeGrade">${grades.map((x) => `<option ${x === g ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
         <span class="small muted" style="padding-bottom:8px">${subs.length ? `Core subjects: ${subs.map(esc).join(", ")}` : "No core subjects set for this grade yet (Setup → 7)."}</span></div>
       <div class="table-wrap"><table class="matrix"><thead><tr><th class="sticky">Bobae</th>${subs.map((s) => `<th class="center small">${esc(s)}</th>`).join("")}<th class="num">Set</th>${onBehalf ? "<th></th>" : ""}</tr></thead><tbody>
-        ${roster.map((s) => { const n = subs.filter((x) => goalOf(s.f.Title, x)).length; return `<tr><td class="sticky"><b>${esc(s.f.CalledName || s.f.FullName)}</b></td>
-          ${subs.map((x) => { const gl = goalOf(s.f.Title, x); return `<td class="cell ${gl ? "" : "missing"}" title="${gl ? esc((gl.f.Goal || "") + " — " + (gl.f.ActionPlan || "")) : "Not set"}">${gl ? (blank(gl.f.TargetScore) ? "✓" : esc(gl.f.TargetScore) + "%") : "·"}</td>`; }).join("")}
-          <td class="num">${n}/${subs.length}</td>${onBehalf ? `<td><button class="btn small" data-enter="${esc(s.f.Title)}">Enter goals</button></td>` : ""}</tr>`; }).join("") || `<tr><td class="muted" colspan="${subs.length + 2}">No bobaes.</td></tr>`}
+        ${roster.map((s) => {
+          const n = subs.filter((x) => goalOf(s.f.Title, x)).length;
+          return `<tr><td class="sticky"><b>${esc(s.f.CalledName || s.f.FullName)}</b></td>
+            ${subs.map((x) => {
+              const gl = goalOf(s.f.Title, x);
+              const meta = gl ? parseGoalMeta(gl.f) : null;
+              const stTag = meta && meta.status !== "pending" ? ` · ${sgStatusObj(meta.status).label}` : "";
+              return `<td class="cell ${gl ? "" : "missing"}" title="${gl ? esc((gl.f.Goal || "") + " — " + (meta.cleanPlan || "") + stTag) : "Not set"}">${gl ? (blank(gl.f.TargetScore) ? "✓" : esc(gl.f.TargetScore) + "%") : "·"}</td>`;
+            }).join("")}
+            <td class="num">${n}/${subs.length}</td>${onBehalf ? `<td><button class="btn small" data-enter="${esc(s.f.Title)}">Enter goals</button></td>` : ""}</tr>`;
+        }).join("") || `<tr><td class="muted" colspan="${subs.length + 2}">No Bobaes.</td></tr>`}
       </tbody></table></div>
       <div id="enterBox"></div>` : ""}
+    ${sgRenderAwardHintsPanel(awardScopeGrades)}
     ${!teach.length && !grades.length ? `<p class="muted">Goals appear here for the classes you teach.</p>` : ""}`;
-  $$(".fb", box).forEach((ta) => (ta.onchange = async () => {
-    const st = ta.closest("tr").querySelector(".rowstate"); st.className = "rowstate"; st.textContent = "Saving…";
-    const fields = { TeacherFeedback: ta.value.trim(), FeedbackBy: S.meName, FeedbackAt: new Date().toISOString() };
-    try { await graph("PATCH", `${pdeItems("goals")}/${ta.dataset.gid}/fields`, fields); Object.assign(S.pde.goals.find((x) => x.id === ta.dataset.gid).f, fields); st.textContent = "Saved ✓"; }
-    catch (e) { st.className = "rowstate err"; st.textContent = "Not saved"; st.title = e.message; }
-  }));
+
+  const saveAssessRow = async (tr) => {
+    const gid = tr.dataset.gid;
+    const goalRow = S.pde.goals.find((x) => x.id === gid);
+    if (!goalRow) return;
+    const stEl = $(".rowstate", tr);
+    const statusSel = $(".sg-status", tr);
+    const fbTa = $(".fb", tr);
+    stEl.className = "rowstate"; stEl.textContent = "Saving…";
+    try {
+      await sgSaveTeacherAssessment(goalRow, statusSel ? statusSel.value : "pending", fbTa ? fbTa.value : "");
+      stEl.textContent = "Saved ✓";
+    } catch (e) {
+      stEl.className = "rowstate err"; stEl.textContent = "Not saved"; stEl.title = e.message;
+    }
+  };
+  $$(".fb", box).forEach((ta) => { ta.onchange = () => saveAssessRow(ta.closest("tr")); });
+  $$(".sg-status", box).forEach((sel) => { sel.onchange = () => saveAssessRow(sel.closest("tr")); });
+
+  sgBindAwardHints(box, awardScopeGrades, () => { viewPdeGoals(box); flash("ok", "Added selected PDE goal awards to the official Awards list."); });
+
   const gs = $("#pdeGrade", box); if (gs) gs.onchange = (e) => { S.pdeGrade = e.target.value; render(); };
   const pa = $("#pdeAll", box); if (pa) pa.onclick = () => { S.pdeAllGrades = !S.pdeAllGrades; render(); };
   $$("[data-pgrade]", box).forEach((b) => (b.onclick = () => { S.pdeGrade = b.dataset.pgrade; render(); const h = $("#pdeGradeHead"); if (h) h.scrollIntoView({ behavior: "smooth" }); }));
   $$("[data-enter]", box).forEach((b) => (b.onclick = () => {
     const st = studentById(b.dataset.enter).f;
-    $("#enterBox", box).innerHTML = `<h3 style="margin-top:16px">Goals for ${esc(st.CalledName || st.FullName)} (entered by you as advisor)</h3>
-      <div class="class-grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr))">${subs.map((x) => goalCard(st, x, "advisor")).join("")}</div>`;
-    bindGoalCards($("#enterBox", box), "Advisor: " + S.meName);
+    const drawEnter = () => {
+      $("#enterBox", box).innerHTML = `<h3 style="margin-top:16px">Goals for ${esc(st.CalledName || st.FullName)} (entered by you as advisor)</h3>
+        <div class="sg-grid">${subs.map((x) => goalCard(st, x, "advisor")).join("")}</div>`;
+      bindGoalCards($("#enterBox", box), "Advisor: " + S.meName, drawEnter);
+    };
+    drawEnter();
     $("#enterBox", box).scrollIntoView({ behavior: "smooth" });
   }));
 }
@@ -486,7 +555,7 @@ function viewPdeCards(box) {
                 </div>
                 <span class="tick">✓</span>
               </button>`;
-            }).join("") || `<p class="muted small">No students match.</p>`}
+            }).join("") || `<p class="muted small">No bobaes match.</p>`}
           </div>
         </div>
         <div class="card award-panel" style="margin:0">
@@ -499,7 +568,7 @@ function viewPdeCards(box) {
           </div>
           <p class="small muted" id="cardSelText" style="margin:0 0 10px"></p>
           ${!isY ? `
-            <label><span>Number of Green Cards per selected student</span>
+            <label><span>Number of Green Cards per selected bobae</span>
               <input id="cfCount" type="number" min="1" max="50" value="${esc(F.count || 1)}" style="max-width:120px">
             </label>
             <div class="pde-presets" aria-label="Quick count">
@@ -803,7 +872,7 @@ function viewPdeCards(box) {
             <button type="button" class="btn primary" id="finCreateAwards" ${missing.length ? "" : "disabled"}>Create ${missing.length} selected award${missing.length === 1 ? "" : "s"}</button>
             <span class="small muted" id="finAwState"></span>
           </p>
-        ` : `<p class="small muted" style="margin-top:10px">No students currently qualify for Green Card, English Token, or Excellent Behaviour awards.</p>`}
+        ` : `<p class="small muted" style="margin-top:10px">No bobaes currently qualify for Green Card, English Token, or Excellent Behaviour awards.</p>`}
       </div>`;
       $("#finCloseAwards", abox).onclick = () => { abox.innerHTML = ""; };
       const allCb = $("#finAwAll", abox);
@@ -881,7 +950,7 @@ function mountPdeAnalytics(box, opts = {}) {
     : deptCfg() ? deptCfg().grades
     : viewGrades()).filter((g) => rosterFor(g).length);
   if (!scopeGrades.length) {
-    box.innerHTML = ctx === "pde" ? `<p class="muted">No grades with students to display yet.</p>` : "";
+    box.innerHTML = ctx === "pde" ? `<p class="muted">No grades with bobaes to display yet.</p>` : "";
     return;
   }
 
@@ -1131,7 +1200,7 @@ function mountPdeAnalytics(box, opts = {}) {
       </div>
 
       <div class="pde-watch-head">
-        <h3>Students needing attention <span class="small muted">(${watchFiltered.length}${watchFiltered.length !== watchRaw.length ? ` of ${watchRaw.length}` : ""})</span></h3>
+        <h3>Bobaes needing attention <span class="small muted">(${watchFiltered.length}${watchFiltered.length !== watchRaw.length ? ` of ${watchRaw.length}` : ""})</span></h3>
         <div class="pde-controls">
           <div class="flow-seg" role="group" aria-label="Attention filter">
             <button type="button" data-pwf="all" aria-pressed="${S.pdeWatchFilter === "all"}">All</button>
@@ -1139,7 +1208,7 @@ function mountPdeAnalytics(box, opts = {}) {
             <button type="button" data-pwf="goals" aria-pressed="${S.pdeWatchFilter === "goals"}">Missing goals</button>
             <button type="button" data-pwf="l4" aria-pressed="${S.pdeWatchFilter === "l4"}">Level 4</button>
           </div>
-          <input id="pdeWatchSearch" value="${esc(S.pdeWatchSearch)}" placeholder="Filter student or advisor…" style="width:190px">
+          <input id="pdeWatchSearch" value="${esc(S.pdeWatchSearch)}" placeholder="Filter bobae or advisor…" style="width:190px">
         </div>
       </div>
       <div class="table-wrap"><table>
@@ -1157,7 +1226,7 @@ function mountPdeAnalytics(box, opts = {}) {
               <button type="button" class="btn small" data-jump-cards="${esc(w.g)}">Cards →</button>
               <button type="button" class="btn small" data-jump-goals="${esc(w.g)}">Goals →</button>
             </td>
-          </tr>`).join("") || `<tr><td colspan="8" class="muted">No students match this filter.</td></tr>`}
+          </tr>`).join("") || `<tr><td colspan="8" class="muted">No bobaes match this filter.</td></tr>`}
         </tbody>
       </table></div>
       ${watchFiltered.length > 25 ? `<p style="margin-top:8px"><button type="button" class="btn small" id="pdeWatchMore">${S.pdeWatchAll ? "Show top 25" : `Show all ${watchFiltered.length}`}</button></p>` : ""}
@@ -1182,7 +1251,7 @@ function pdeListSpecs() {
   const l = PD().lists;
   return [
     { name: l.goals, kind: "goals", cols: [T("StudentID"), T("Email"), T("FullName"), T("CalledName"), T("Grade"), T("Subject"), N("TargetScore", 0, 100, "one"),
-      T("Goal", true), T("ActionPlan", true), T("Semester"), T("AcademicYear"), T("TeacherFeedback", true), T("FeedbackBy"), { name: "FeedbackAt", dateTime: { format: "dateTime" } }, T("EnteredBy")] },
+      T("Goal", true), T("ActionPlan", true), T("GoalMeta", true), T("Semester"), T("AcademicYear"), T("TeacherFeedback", true), T("FeedbackBy"), { name: "FeedbackAt", dateTime: { format: "dateTime" } }, T("EnteredBy")] },
     { name: l.students, kind: "roster", cols: [T("Email"), T("FullName"), T("CalledName"), T("Grade"), T("PermsFor")] },
     { name: l.cards, kind: "cards", cols: [T("StudentID"), T("Email"), T("FullName"), T("CalledName"), T("Grade"), CH("CardType", ["Yellow", "Green"]), N("Level", 0, 10, "one"), N("CardCount", 0, 500, "zero"), T("Reason", true), D("CardDate"), T("IssuedBy"), T("Semester"), T("AcademicYear")] },
     { name: l.settings, kind: "read", cols: [T("Json", true)] },
@@ -1190,24 +1259,39 @@ function pdeListSpecs() {
 }
 function defaultCoreSubjects() {
   const rx = new RegExp(PD().coreSubjects, "i"), out = {};
-  for (const g of P().grades) out[g] = [...new Set(S.subjects.filter((s) => s.f.Grade === g && s.f.PrintsOnCard !== false && s.f.SubjectType !== "II" && rx.test(s.f.Title)).map((s) => s.f.Title))];
+  for (const g of P().grades) {
+    const hidden = new Set(S.subjects.filter((s) => s.f.Grade === g && s.f.PrintsOnCard === false).map((s) => lc(s.f.Title)));
+    const fromSubj = S.subjects.filter((s) => s.f.Grade === g && s.f.PrintsOnCard !== false && s.f.SubjectType !== "II" && rx.test(s.f.Title)).map((s) => s.f.Title);
+    const fromMarks = (typeof allMarks === "function" ? allMarks() : []).filter((r) => classGradeOf(r) === g && rx.test(r.f.Subject) && !hidden.has(lc(r.f.Subject))).map((r) => r.f.Subject);
+    out[g] = [...new Set([...fromSubj, ...fromMarks])];
+  }
   return out;
 }
 function pdeSetupCard() {
   const ok = S.pde.siteId, specs = pdeListSpecs(), missing = specs.filter((s) => !S.pde.lists[s.name]);
-  const subj = Object.keys(S.pde.subjects).length ? S.pde.subjects : defaultCoreSubjects();
+  const liveCore = defaultCoreSubjects();
+  const subj = Object.keys(S.pde.subjects).length ? S.pde.subjects : liveCore;
+  const outOfSync = Object.keys(S.pde.subjects).length > 0 && P().grades.some((g) => {
+    const a = [...(S.pde.subjects[g] || [])].map(lc).sort().join("|");
+    const b = [...(liveCore[g] || [])].map(lc).sort().join("|");
+    return a !== b;
+  });
   const upper = selfEntryGrades().flatMap(rosterFor).filter((s) => s.f.Email);
   return `<div class="card"><h3>7 · PDE site (bobae goals &amp; behaviour cards)</h3>
     ${!ok ? notice("warn", `Create a <b>Private Team site</b> named <b>WZFS PDE</b> at <code>${esc(PD().sitePath)}</code> (Owners: you and leadership; no members). Then refresh this page.${S.pde.err ? `<br><span class="small">${esc(S.pde.err.message)}</span>` : ""}`) : `
       <p class="small">Site: <a href="${esc(S.pde.siteUrl)}" target="_blank" rel="noopener">${esc(S.pde.siteUrl)}</a> · ${specs.length - missing.length} of ${specs.length} lists · ${S.pde.students.length} bobaes synced · ${S.pde.goals.length} goals · ${S.pde.cards.length} cards this semester</p>
       <p><button class="btn ${missing.length ? "primary" : ""}" id="pdeLists">${missing.length ? "a) Create the PDE lists" : "a) Check PDE lists for new columns"}</button></p>
       <h3 style="margin-top:12px">b) Core subjects per grade</h3>
-      <p class="small muted">Bobaes set a goal for each subject listed for their grade. Suggested from the Subjects list (Chinese, English of every kind, Maths, Science); edit freely, one grade per line: <code>G7: English Language; Maths; Science; Chinese</code></p>
+      ${outOfSync ? notice("warn", "Your live Subjects list has renamed or new core subjects (e.g. Maths) not yet saved to PDE Settings. Click <b>Sync from live Subjects &amp; save</b> so Bobaes see the updated list when they sign in.") : ""}
+      <p class="small muted">Bobaes set a goal for each subject listed for their grade. Suggested from the live Subjects list &amp; active classes; edit freely, one grade per line: <code>G7: English Language; Maths; Science; Chinese</code></p>
       <textarea id="pdeSubjects" rows="8" style="font-family:Consolas,monospace;font-size:12.5px">${esc(P().grades.map((g) => `${g}: ${(subj[g] || []).join("; ")}`).join("\n"))}</textarea>
-      <p><button class="btn" id="pdeSaveSubjects">Save core subjects</button></p>
+      <p class="row" style="gap:8px">
+        <button class="btn" id="pdeSaveSubjects">Save core subjects</button>
+        <button class="btn ${outOfSync ? "primary" : ""}" id="pdeSyncSubjects">Sync from live Subjects &amp; save</button>
+      </p>
       <h3 style="margin-top:12px">c) Bobaes and permissions</h3>
       <p class="small">Copies the ${upper.length} G6–G12 / ZSA bobaes with a school email to <b>PDE Students</b>, shares each row with that bobae only, puts them in the <b>${esc(PD().studentGroup)}</b> group, and sets:
-        <b>PDE Goals</b>: bobaes Contribute with item-level privacy (own goals only), staff Design (read all, write feedback) · <b>PDE Settings</b>: everyone Read.
+        <b>PDE Goals</b>: bobaes Contribute with item-level privacy (own goals only), staff Design (read all, write feedback) · <b>PDE Settings</b>: everyone Read (HODs Contribute).
         Needs the SharePoint AllSites.FullControl permission, like step 4. Safe to run again; only new bobaes are processed.</p>
       <p><button class="btn primary" id="pdeSync">Sync bobaes and apply permissions</button></p>`}
     <pre id="pdeLog" class="small" style="white-space:pre-wrap"></pre></div>`;
@@ -1240,8 +1324,16 @@ function bindPdeSetup() {
       const g = line.slice(0, i).trim().toUpperCase(); if (!P().grades.includes(g)) continue;
       subjects[g] = [...new Set(line.slice(i + 1).split(";").map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean))];
     }
-    try { await savePdeSettings(subjects); await loadPde(); flash("ok", `Saved core subjects for ${Object.keys(subjects).length} grades.`); }
+    try { await savePdeSettings(subjects); await loadPde(); flash("ok", `Saved core subjects for ${Object.keys(subjects).length} grades.`); render(); }
     catch (e) { flash("error", e.message); }
+  };
+  const b2s = $("#pdeSyncSubjects");
+  if (b2s) b2s.onclick = async () => {
+    const live = defaultCoreSubjects();
+    $("#pdeSubjects").value = P().grades.map((g) => `${g}: ${(live[g] || []).join("; ")}`).join("\n");
+    b2s.disabled = true; b2s.textContent = "Saving…";
+    try { await savePdeSettings(live); await loadPde(); flash("ok", "Synced live core subjects (including Maths) to PDE Settings."); render(); }
+    catch (e) { flash("error", e.message); b2s.disabled = false; b2s.textContent = "Sync from live Subjects & save"; }
   };
   const b3 = $("#pdeSync");
   if (b3) b3.onclick = async () => {
@@ -1277,7 +1369,9 @@ async function pdeSyncAndPermissions(out) {
     || await api("POST", "web/sitegroups", { __metadata: { type: "SP.Group" }, Title: title, Description: desc });
   const staffG = await group(C.staffGroup, "Teachers and advisors: read bobae goals and write feedback");
   const stuG = await group(PD().studentGroup, "Bobaes (G6–G12, ZSA): enter their own goals");
-  const staff = [...new Set([...(P().staff || []), ...P().grades.flatMap(advisorEmails), ...(P().reportTeam || []), ...(P().transcriptTeam || []), ...P().admins, ...Object.keys(P().divisionHeads || {})].map(lc))];
+  const hodG = await group("PDE Department Heads", "HODs: manage subject SMART goal banks in PDE Settings");
+  const hodEmails = Object.keys(P().departmentHeads || {}).map(lc).filter(Boolean);
+  const staff = [...new Set([...(P().staff || []), ...P().grades.flatMap(advisorEmails), ...(P().reportTeam || []), ...(P().transcriptTeam || []), ...P().admins, ...Object.keys(P().divisionHeads || {}), ...hodEmails].map(lc))];
   const syncGroup = async (g, emails, label, prune = false) => {
     const want = new Set(emails.map(lc).filter(Boolean));
     const cur = (await api("GET", `web/sitegroups(${g.Id})/users?$select=Id,Email,LoginName`).catch(() => ({ value: [] }))).value || [];
@@ -1299,6 +1393,7 @@ async function pdeSyncAndPermissions(out) {
     out(`${label}: ${want.size} active (${added} added${removed ? `, ${removed} removed` : ""}${bad ? `, ${bad} could not be added` : ""}).`);
   };
   await syncGroup(staffG, staff, C.staffGroup, true);
+  await syncGroup(hodG, hodEmails, "PDE Department Heads", true);
   await syncGroup(stuG, recs.map((r) => r.Email), PD().studentGroup, false);
   // 3. List permissions.
   const lists = PD().lists;
@@ -1310,7 +1405,7 @@ async function pdeSyncAndPermissions(out) {
     return base;
   };
   await setList(lists.goals, [[stuG.Id, role(3)], [staffG.Id, role(4)]], true); out(`✓ ${lists.goals}: bobaes Contribute (own goals only), staff Design`);
-  await setList(lists.settings, [[stuG.Id, role(2)], [staffG.Id, role(2)]], false); out(`✓ ${lists.settings}: everyone Read`);
+  await setList(lists.settings, [[stuG.Id, role(2)], [staffG.Id, role(2)], [hodG.Id, role(3)]], false); out(`✓ ${lists.settings}: everyone Read, HODs Contribute (Goal Bank)`);
   if (S.pde.lists[lists.cards]) { await setList(lists.cards, [[staffG.Id, role(4)]], false); out(`✓ ${lists.cards}: staff Design; each card shared with its bobae`); }
   const rbase = await setList(lists.students, [[staffG.Id, role(2)]], false); out(`✓ ${lists.students}: staff Read; each row shared with its own bobae…`);
   // 4. Each roster row: visible to that bobae only (plus owners and staff).

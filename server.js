@@ -4,7 +4,7 @@ const path = require("path");
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-const noCacheFiles = new Set(["/config.js", "/app.js", "/pde.js", "/transcript.js", "/certificates.js", "/dashboard.js"]);
+const noCacheFiles = new Set(["/config.js", "/app.js", "/pde-goals.js", "/pde.js", "/transcript.js", "/certificates.js", "/dashboard.js"]);
 app.use((req, res, next) => {
   if (noCacheFiles.has(req.path)) {
     res.setHeader("Cache-Control", "no-cache");

@@ -1,0 +1,1322 @@
+"use strict";
+// ─────────────────────────────────────────────────────────────
+//  WZFS SMART Goals Engine, Cambridge Science AO1–AO3 & Core
+//  Subject Goal Banks, Guided EAL Builder, HOD Goal Bank Studio,
+//  Staff Goal Assessment & PDE Award Eligibility Hints.
+//  Loaded after app.js and before pde.js. Zero external CDNs.
+// ─────────────────────────────────────────────────────────────
+
+// ── Assessment Status Definitions ────────────────────────────
+const SG_STATUSES = [
+  { key: "pending",     label: "Awaiting review", cls: "" },
+  { key: "approved",    label: "Approved",        cls: "ok" },
+  { key: "in_progress", label: "On track",        cls: "info" },
+  { key: "revise",      label: "Needs revision",  cls: "warn" },
+  { key: "met",         label: "Goal met",        cls: "ok" },
+  { key: "exceeded",    label: "Exceeded",        cls: "ok" },
+];
+const sgStatusObj = (k) => SG_STATUSES.find((s) => s.key === k) || SG_STATUSES[0];
+
+const SG_MONTHS = ["Month 1", "Month 2", "Month 3", "Month 4", "Full Semester"];
+const SG_TIMEFRAMES = [
+  "End of Month 1",
+  "End of Month 2",
+  "End of Month 3",
+  "End of Month 4",
+  "By Midterm",
+  "By Final Exam",
+];
+
+// ── EAL Sentence & Study-Habit Starters ──────────────────────
+const SG_GOAL_STARTERS = [
+  "I will improve my understanding of [topic] so I can explain it clearly",
+  "I will practise [skill] each week to raise my score",
+  "I will learn key terms, symbols, and formulas for [topic]",
+  "I will solve exam-style questions on [topic] step by step",
+];
+
+const SG_ACTION_STARTERS = [
+  "Review class notes for 15 minutes after every lesson",
+  "Complete 2 practice or past-paper questions every week",
+  "Make a key words and formulas list for each chapter",
+  "Check quiz mistakes and rewrite the correct steps",
+  "Ask my teacher one question after class when stuck",
+  "Practise reading graphs, tables, and diagrams weekly",
+];
+
+const SG_HELP_STARTERS = [
+  "Check my practice answers and tell me what to fix",
+  "Explain difficult steps again during extra help",
+  "Share extra practice questions for my weak topic",
+];
+
+// ── Built-in Cambridge Science AO1–AO3 & Core Subject Banks ──
+// Exact Assessment Objectives from the 6 Cambridge Syllabus PDFs
+// (IGCSE 0610/0620/0625 for 2026–28; AS & A-Level 9700/9701/9702 for 2025–27),
+// each paired with clear EAL-friendly plain English for Bobaes.
+const SG_IGCSE_AO1 = [
+  { eal: "Remember and explain key facts, laws, definitions, and theories", syllabus: "Scientific phenomena, facts, laws, definitions, concepts and theories" },
+  { eal: "Use correct science words, symbols, quantities, and units", syllabus: "Scientific vocabulary, terminology and conventions (including symbols, quantities and units)" },
+  { eal: "Know how to choose, use, and handle lab apparatus safely", syllabus: "Scientific instruments and apparatus, including techniques of operation and aspects of safety" },
+  { eal: "Explain how science connects to everyday life, society, and the environment", syllabus: "Scientific and technological applications with their social, economic and environmental implications" },
+];
+const SG_IGCSE_AO2 = [
+  { eal: "Find, pick, and organise scientific information clearly", syllabus: "Locate, select, organise and present information from a variety of sources" },
+  { eal: "Change information between words, tables, graphs, and diagrams", syllabus: "Translate information from one form to another" },
+  { eal: "Calculate accurately and handle numbers and data", syllabus: "Manipulate numerical and other data" },
+  { eal: "Spot patterns and trends in data and write clear conclusions", syllabus: "Use information to identify patterns, report trends and form conclusions" },
+  { eal: "Give clear, logical reasons to explain patterns and results", syllabus: "Present reasoned explanations for phenomena, patterns and relationships" },
+  { eal: "Make sensible predictions using patterns and scientific rules", syllabus: "Make predictions based on relationships and patterns" },
+  { eal: "Solve word and calculation problems step by step", syllabus: "Solve problems, including some of a quantitative nature" },
+];
+const SG_IGCSE_AO3 = [
+  { eal: "Select the right lab equipment and follow safety steps carefully", syllabus: "Demonstrate knowledge of how to select and safely use techniques, apparatus and materials (including following a sequence of instructions where appropriate)" },
+  { eal: "Plan a fair experiment with clear steps and variables", syllabus: "Plan experiments and investigations" },
+  { eal: "Take careful measurements and record observations neatly", syllabus: "Make and record observations, measurements and estimates" },
+  { eal: "Read and explain lab results and experimental data", syllabus: "Interpret and evaluate experimental observations and data" },
+  { eal: "Spot mistakes in an experiment and suggest how to improve it", syllabus: "Evaluate methods and suggest possible improvements" },
+];
+
+const SG_ALEVEL_AO1 = (includeReasoned = false) => [
+  { eal: "Master key phenomena, laws, definitions, concepts, and theories", syllabus: "Scientific phenomena, facts, laws, definitions, concepts and theories" },
+  { eal: "Use precise scientific vocabulary, symbols, quantities, and units", syllabus: "Scientific vocabulary, terminology and conventions (including symbols, quantities and units)" },
+  { eal: "Explain how lab instruments work and follow safety techniques", syllabus: "Scientific instruments and apparatus, including techniques of operation and aspects of safety" },
+  { eal: "Understand scientific quantities and how they are determined", syllabus: "Scientific quantities and their determination" },
+  { eal: "Discuss social, economic, and environmental impacts of science", syllabus: "Scientific and technological applications with their social, economic and environmental implications" },
+  ...(includeReasoned ? [{ eal: "Give reasoned explanations for chemical phenomena, patterns, and relationships", syllabus: "Reasoned explanations for phenomena, patterns and relationships" }] : []),
+];
+const SG_ALEVEL_AO2 = (domainWord, applyNewText) => [
+  { eal: "Select, organise, and present information clearly from multiple sources", syllabus: "Locate, select, organise and present information from a variety of sources" },
+  { eal: "Convert information smoothly between text, symbols, tables, and graphs", syllabus: "Translate information from one form to another" },
+  { eal: "Manipulate numerical and experimental data accurately", syllabus: "Manipulate numerical and other data" },
+  { eal: "Identify patterns, describe trends, and draw valid conclusions", syllabus: "Use information to identify patterns, report trends and draw conclusions" },
+  { eal: "Write logical, step-by-step explanations for patterns and relationships", syllabus: "Give reasoned explanations for phenomena, patterns and relationships" },
+  { eal: "Make predictions and build strong arguments to support hypotheses", syllabus: "Make predictions and construct arguments to support hypotheses" },
+  { eal: "Apply scientific principles to unfamiliar exam questions", syllabus: applyNewText },
+  { eal: "Evaluate evidence, information, and scientific hypotheses critically", syllabus: domainWord === "biological" ? "Evaluate information and hypotheses" : "Evaluate hypotheses" },
+  { eal: `Recognise the limits of ${domainWord} theories and models`, syllabus: `Demonstrate an awareness of the limitations of ${domainWord} theories and models` },
+  { eal: "Solve complex multi-step scientific problems accurately", syllabus: "Solve problems" },
+];
+const SG_ALEVEL_AO3 = [
+  { eal: "Design and plan thorough experiments and investigations", syllabus: "Plan experiments and investigations" },
+  { eal: "Collect, record, and present observations, measurements, and estimates", syllabus: "Collect, record and present observations, measurements and estimates" },
+  { eal: "Analyse and interpret lab data to reach clear conclusions", syllabus: "Analyse and interpret experimental data to reach conclusions" },
+  { eal: "Evaluate experimental methods and data quality, and suggest improvements", syllabus: "Evaluate methods and quality of experimental data and suggest possible improvements to experiments" },
+];
+
+const SG_DEFAULTS = {
+  igcse_bio: {
+    key: "igcse_bio", label: "IGCSE Biology (0610 · G9–G10)", dept: "Science", mode: "ao3", monthly: true,
+    groups: [
+      { code: "AO1", title: "Knowledge with understanding", items: SG_IGCSE_AO1 },
+      { code: "AO2", title: "Handling information & problem-solving", items: SG_IGCSE_AO2 },
+      { code: "AO3", title: "Experimental skills & investigations", items: SG_IGCSE_AO3 },
+    ],
+  },
+  igcse_chem: {
+    key: "igcse_chem", label: "IGCSE Chemistry (0620 · G9–G10)", dept: "Science", mode: "ao3", monthly: true,
+    groups: [
+      { code: "AO1", title: "Knowledge with understanding", items: SG_IGCSE_AO1 },
+      { code: "AO2", title: "Handling information & problem-solving", items: SG_IGCSE_AO2 },
+      { code: "AO3", title: "Experimental skills & investigations", items: SG_IGCSE_AO3 },
+    ],
+  },
+  igcse_phys: {
+    key: "igcse_phys", label: "IGCSE Physics (0625 · G9–G10)", dept: "Science", mode: "ao3", monthly: true,
+    groups: [
+      { code: "AO1", title: "Knowledge with understanding", items: SG_IGCSE_AO1 },
+      { code: "AO2", title: "Handling information & problem-solving", items: SG_IGCSE_AO2 },
+      { code: "AO3", title: "Experimental skills & investigations", items: SG_IGCSE_AO3 },
+    ],
+  },
+  alevel_bio: {
+    key: "alevel_bio", label: "AS & A-Level Biology (9700 · G11–G12)", dept: "Science", mode: "ao3", monthly: true,
+    groups: [
+      { code: "AO1", title: "Knowledge and understanding", items: SG_ALEVEL_AO1(false) },
+      { code: "AO2", title: "Handling, applying & evaluating information", items: SG_ALEVEL_AO2("biological", "Apply knowledge, including principles, to new situations") },
+      { code: "AO3", title: "Experimental skills & investigations", items: SG_ALEVEL_AO3 },
+    ],
+  },
+  alevel_chem: {
+    key: "alevel_chem", label: "AS & A-Level Chemistry (9701 · G11–G12)", dept: "Science", mode: "ao3", monthly: true,
+    groups: [
+      { code: "AO1", title: "Knowledge and understanding", items: SG_ALEVEL_AO1(true) },
+      { code: "AO2", title: "Handling, applying & evaluating information", items: SG_ALEVEL_AO2("chemical", "Make sense of new situations") },
+      { code: "AO3", title: "Experimental skills & investigations", items: SG_ALEVEL_AO3 },
+    ],
+  },
+  alevel_phys: {
+    key: "alevel_phys", label: "AS & A-Level Physics (9702 · G11–G12)", dept: "Science", mode: "ao3", monthly: true,
+    groups: [
+      { code: "AO1", title: "Knowledge and understanding", items: SG_ALEVEL_AO1(false) },
+      { code: "AO2", title: "Handling, applying & evaluating information", items: SG_ALEVEL_AO2("physical", "Apply knowledge, including principles, to new situations") },
+      { code: "AO3", title: "Experimental skills & investigations", items: SG_ALEVEL_AO3 },
+    ],
+  },
+  ms_science: {
+    key: "ms_science", label: "Middle School Science (G6–G8 / ZSA)", dept: "Science", mode: "flexible", monthly: true,
+    groups: [
+      {
+        code: "Focus", title: "Middle School Science goals", items: [
+          { eal: "Learn and explain key science words and definitions for each unit", syllabus: "" },
+          { eal: "Use the right science symbols, units, and labels in diagrams", syllabus: "" },
+          { eal: "Read tables and draw clear, labeled graphs from data", syllabus: "" },
+          { eal: "Spot patterns in results and write a clear conclusion", syllabus: "" },
+          { eal: "Show clear steps when solving science calculation questions", syllabus: "" },
+          { eal: "Follow lab instructions safely and measure accurately", syllabus: "" },
+          { eal: "Plan a fair test by naming variables to change and keep the same", syllabus: "" },
+          { eal: "Explain one way to make a lab experiment more accurate", syllabus: "" },
+        ],
+      },
+    ],
+  },
+  maths: {
+    key: "maths", label: "Mathematics (G6–G12)", dept: "Maths", mode: "flexible", monthly: true,
+    groups: [
+      {
+        code: "Focus", title: "Mathematics goals", items: [
+          { eal: "Master core formulas and rules without mixing up signs or steps", syllabus: "" },
+          { eal: "Show every working step clearly so I avoid careless mistakes", syllabus: "" },
+          { eal: "Check units, rounding, and reasonableness on every final answer", syllabus: "" },
+          { eal: "Break word problems into smaller steps before calculating", syllabus: "" },
+          { eal: "Practise multi-step past-paper questions under timed conditions", syllabus: "" },
+          { eal: "Review weak topics from quizzes until I can solve them independently", syllabus: "" },
+        ],
+      },
+    ],
+  },
+  english: {
+    key: "english", label: "English & Humanities (G6–G12)", dept: "Humanities", mode: "flexible", monthly: true,
+    groups: [
+      {
+        code: "Focus", title: "English & Humanities goals", items: [
+          { eal: "Find main ideas and key evidence when reading longer texts", syllabus: "" },
+          { eal: "Build academic vocabulary and use new words correctly in sentences", syllabus: "" },
+          { eal: "Explain how writers use structure, tone, or examples to make a point", syllabus: "" },
+          { eal: "Write well-organised paragraphs with a clear topic sentence and evidence", syllabus: "" },
+          { eal: "Check grammar, verb tenses, and punctuation before submitting work", syllabus: "" },
+          { eal: "Participate clearly in class discussions and presentations", syllabus: "" },
+        ],
+      },
+    ],
+  },
+  chinese: {
+    key: "chinese", label: "Chinese / HSK / YCT (G6–G12)", dept: "Chinese", mode: "flexible", monthly: true,
+    groups: [
+      {
+        code: "Focus", title: "Chinese goals", items: [
+          { eal: "Remember and write weekly target characters and pinyin accurately", syllabus: "" },
+          { eal: "Use new sentence patterns correctly in homework and speaking", syllabus: "" },
+          { eal: "Understand key details in short listening and reading passages", syllabus: "" },
+          { eal: "Speak with clearer tones and write organised short paragraphs", syllabus: "" },
+        ],
+      },
+    ],
+  },
+  general: {
+    key: "general", label: "General Core Subject", dept: "All", mode: "flexible", monthly: true,
+    groups: [
+      {
+        code: "Focus", title: "Learning & exam habits", items: [
+          { eal: "Learn key concepts and subject vocabulary thoroughly each week", syllabus: "Demonstrate accurate knowledge and understanding of key concepts" },
+          { eal: "Apply knowledge to practice questions with clear, complete explanations", syllabus: "Apply understanding to structured questions and real contexts" },
+          { eal: "Review quiz feedback and fix weak areas before major assessments", syllabus: "Use formative feedback to improve mastery" },
+        ],
+      },
+    ],
+  },
+};
+
+// Resolve which built-in default bank matches a given grade & subject name
+function sgDefaultKeyFor(grade, subject) {
+  const s = lc(subject), g = String(grade || "").toUpperCase();
+  const gNum = typeof trGradeNum === "function" ? (trGradeNum(g) || 0) : Number((/^G(\d+)/.exec(g) || [])[1] || 0);
+  const isALevel = /\b(as|a2|a[- ]?level)\b/i.test(s) || gNum >= 11;
+  const isIgcse = /\b(igcse|ig)\b/i.test(s) || gNum === 9 || gNum === 10;
+  if (/bio/i.test(s)) return isALevel ? "alevel_bio" : isIgcse ? "igcse_bio" : "ms_science";
+  if (/chem/i.test(s)) return isALevel ? "alevel_chem" : isIgcse ? "igcse_chem" : "ms_science";
+  if (/phys/i.test(s)) return isALevel ? "alevel_phys" : isIgcse ? "igcse_phys" : "ms_science";
+  if (/science/i.test(s)) return "ms_science";
+  if (/math/i.test(s)) return "maths";
+  if (/chinese|hsk|yct/i.test(s)) return "chinese";
+  if (/english|literature|grammar|reading|written|writing|ielts|history|geography|social|humanities/i.test(s)) return "english";
+  return "general";
+}
+
+function sgCustomBanks() {
+  return (S.pde && S.pde.goalBank && typeof S.pde.goalBank === "object") ? S.pde.goalBank : {};
+}
+
+// Resolve effective Goal Bank for a Bobae's grade + subject (custom override wins over built-in)
+function sgBankFor(grade, subject) {
+  const custom = sgCustomBanks();
+  const exactKey = `${String(grade || "").toUpperCase()}::${subject}`;
+  const subjKey = `*::${subject}`;
+  const defKey = sgDefaultKeyFor(grade, subject);
+  const picked = custom[exactKey] || custom[subjKey] || custom[defKey] || SG_DEFAULTS[defKey] || SG_DEFAULTS.general;
+  return {
+    key: picked.key || defKey,
+    label: picked.label || `${grade ? grade + " · " : ""}${subject}`,
+    dept: picked.dept || SG_DEFAULTS[defKey]?.dept || "All",
+    mode: picked.mode === "ao3" ? "ao3" : "flexible",
+    monthly: picked.monthly !== false,
+    groups: Array.isArray(picked.groups) && picked.groups.length ? picked.groups : SG_DEFAULTS.general.groups,
+    isCustom: Boolean(custom[exactKey] || custom[subjKey] || custom[defKey]),
+  };
+}
+
+// ── Metadata Parsing & Resilient Persistence ─────────────────
+const SG_FALLBACK_RE = /\n?\[\[SMART:(\{[\s\S]*\})\]\]\s*$/;
+
+function sgStripFallback(planText) {
+  return String(planText || "").replace(SG_FALLBACK_RE, "").trim();
+}
+
+function parseGoalMeta(f) {
+  if (!f) return null;
+  let raw = null;
+  if (f.GoalMeta && typeof f.GoalMeta === "string") {
+    try { raw = JSON.parse(f.GoalMeta); } catch (_) {}
+  }
+  if (!raw && f.ActionPlan) {
+    const m = String(f.ActionPlan).match(SG_FALLBACK_RE);
+    if (m) { try { raw = JSON.parse(m[1]); } catch (_) {} }
+  }
+  const cleanPlan = sgStripFallback(f.ActionPlan);
+  if (raw && typeof raw === "object") {
+    return {
+      v: 1,
+      month: raw.month || "Month 1",
+      timeframe: raw.timeframe || "End of Month 1",
+      goals: Array.isArray(raw.goals) ? raw.goals : [],
+      helpNeeded: raw.helpNeeded || "",
+      smart: raw.smart || null,
+      status: raw.status || "pending",
+      history: Array.isArray(raw.history) ? raw.history : [],
+      cleanPlan,
+    };
+  }
+  // Seamless upgrade of pre-existing plain goals
+  const legacyGoals = (f.Goal || "").trim()
+    ? [{ group: "Focus", eal: f.Goal.trim(), syllabus: "", custom: f.Goal.trim() }]
+    : [];
+  return {
+    v: 1,
+    month: "Full Semester",
+    timeframe: "By Final Exam",
+    goals: legacyGoals,
+    helpNeeded: "",
+    smart: null,
+    status: "pending",
+    history: [],
+    cleanPlan,
+  };
+}
+
+function sgFormatGoalLine(g) {
+  const base = (g.eal || g.syllabus || "").trim();
+  const note = (g.custom || "").trim();
+  if (!base && !note) return "";
+  if (g.isCustomOnly || !base) return note;
+  if (!note || note.toLowerCase() === base.toLowerCase()) return base;
+  return sgMeaningfulWords(note).length >= 5 ? note : `${base} — ${note}`;
+}
+
+function sgSummarizeGoals(goals, maxLen = 195) {
+  const parts = (goals || []).map((g) => {
+    const txt = sgFormatGoalLine(g);
+    if (!txt) return "";
+    const tag = g.group && g.group !== "Focus" ? `[${g.group}] ` : "";
+    return `${tag}${txt}`;
+  }).filter(Boolean);
+  const joined = parts.join(" · ");
+  return joined.length > maxLen ? joined.slice(0, maxLen - 1) + "…" : joined;
+}
+
+// Resilient write to PDE Goals: writes GoalMeta when column exists, falls back cleanly if SharePoint hasn't added GoalMeta yet.
+async function sgPatchOrPostGoal(st, subject, enteredBy, fields, metaObj) {
+  const metaStr = JSON.stringify(metaObj);
+  const existing = goalOf(st.Title, subject);
+  const withMeta = { ...fields, GoalMeta: metaStr };
+  const tryWrite = async (payload) => {
+    if (existing) {
+      await graph("PATCH", `${pdeItems("goals")}/${existing.id}/fields`, payload);
+      Object.assign(existing.f, payload);
+      return existing;
+    }
+    const it = await graph("POST", pdeItems("goals"), {
+      fields: {
+        Title: `${st.CalledName || st.FullName} – ${subject}`,
+        StudentID: st.Title,
+        Email: lc(st.Email),
+        FullName: st.FullName,
+        CalledName: st.CalledName || "",
+        Grade: st.Grade,
+        Subject: subject,
+        ...term(),
+        EnteredBy: enteredBy,
+        ...payload,
+      },
+    });
+    const created = norm(it);
+    S.pde.goals.push(created);
+    return created;
+  };
+  try {
+    return await tryWrite(withMeta);
+  } catch (e) {
+    const msg = String(e?.message || "");
+    if (/GoalMeta/i.test(msg) || e?.status === 400) {
+      const cleanPlan = sgStripFallback(fields.ActionPlan || "");
+      const packed = `${cleanPlan}\n[[SMART:${metaStr}]]`;
+      const fallbackFields = { ...fields, ActionPlan: packed };
+      delete fallbackFields.GoalMeta;
+      return await tryWrite(fallbackFields);
+    }
+    throw e;
+  }
+}
+
+async function sgSaveTeacherAssessment(goalRow, status, feedbackText) {
+  const meta = parseGoalMeta(goalRow.f);
+  const nextMeta = {
+    v: 1,
+    month: meta.month,
+    timeframe: meta.timeframe,
+    goals: meta.goals,
+    helpNeeded: meta.helpNeeded,
+    smart: meta.smart,
+    status: status || "pending",
+    history: meta.history,
+  };
+  const baseFields = {
+    TeacherFeedback: feedbackText.trim(),
+    FeedbackBy: S.meName,
+    FeedbackAt: new Date().toISOString(),
+  };
+  const metaStr = JSON.stringify(nextMeta);
+  try {
+    const payload = { ...baseFields, GoalMeta: metaStr };
+    await graph("PATCH", `${pdeItems("goals")}/${goalRow.id}/fields`, payload);
+    Object.assign(goalRow.f, payload);
+  } catch (e) {
+    const msg = String(e?.message || "");
+    if (/GoalMeta/i.test(msg) || e?.status === 400) {
+      const packedPlan = `${meta.cleanPlan}\n[[SMART:${metaStr}]]`;
+      const payload = { ...baseFields, ActionPlan: packedPlan };
+      await graph("PATCH", `${pdeItems("goals")}/${goalRow.id}/fields`, payload);
+      Object.assign(goalRow.f, payload);
+    } else {
+      throw e;
+    }
+  }
+}
+
+// ── Live EAL-Aware SMART Validation Engine ───────────────────
+const SG_VAGUE_RE = /^(study(\s+more|\s+hard|\s+harder)?|try(\s+hard|\s+harder)?|do(\s+better|\s+good|\s+well)?|work(\s+hard|\s+harder)?|get\s+\d+%?|pass|good|ok|okay|idk|none|nothing|n\/a|test|asdf+|qwerty|aaa+|bbb+|123+|\.+)$/i;
+const SG_STOPWORDS = new Set(["i", "will", "to", "my", "the", "a", "an", "and", "or", "in", "on", "for", "of", "with", "be", "get", "do", "it", "this", "that", "very", "more", "so", "can", "is", "are"]);
+
+function sgMeaningfulWords(text) {
+  const clean = String(text || "").trim();
+  if (!clean) return [];
+  // Support both English words and CJK characters (EAL Bobaes may occasionally include a Chinese keyword)
+  const en = clean.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff\s]/g, " ").split(/\s+/).filter(Boolean);
+  return en.filter((w) => !SG_STOPWORDS.has(w) && (w.length >= 2 || /[\u4e00-\u9fff]/.test(w)));
+}
+
+function sgLooksJunk(text) {
+  const s = String(text || "").trim();
+  if (!s) return true;
+  if (SG_VAGUE_RE.test(s)) return true;
+  if (/(.)\1{4,}/.test(s)) return true; // repeated characters like "aaaaaa"
+  if (/^[\d\s%.,!?-]+$/.test(s)) return true;
+  return false;
+}
+
+function evaluateSmartGoal(draft, bank) {
+  const targetStr = String(draft.targetScore ?? "").trim();
+  const targetNum = Number(targetStr);
+  const goals = (draft.goals || []).filter((g) => (g.eal || g.custom || "").trim().length > 0);
+  const plan = String(draft.actionPlan || "").trim();
+  const help = String(draft.helpNeeded || "").trim();
+  const timeframe = String(draft.timeframe || "").trim();
+
+  // S — Specific: picked from Goal Bank OR custom goal with >= 4 meaningful words (and not vague junk)
+  const pickedFromBank = goals.filter((g) => Boolean(g.eal && !g.isCustomOnly));
+  const goodCustom = goals.filter((g) => {
+    const txt = (g.custom || g.eal || "").trim();
+    return txt && !sgLooksJunk(txt) && sgMeaningfulWords(txt).length >= 4;
+  });
+  const sOk = pickedFromBank.length > 0 || goodCustom.length > 0;
+  const aoNeeded = bank && bank.mode === "ao3" ? Math.min(3, bank.groups.length) : 1;
+  const aoCount = goals.length;
+
+  // M — Measurable: valid target score 0–100
+  const mOk = targetStr !== "" && Number.isFinite(targetNum) && targetNum >= 0 && targetNum <= 100;
+
+  // A — Achievable: concrete Action Plan (not vague junk, >= 5 meaningful words across plan)
+  const planWords = sgMeaningfulWords(plan);
+  const aOk = Boolean(plan) && !sgLooksJunk(plan) && planWords.length >= 5;
+
+  // R — Relevant: either picked from subject Goal Bank, or specific enough + paired with concrete plan/help
+  const rOk = pickedFromBank.length > 0 || (sOk && (planWords.length >= 5 || sgMeaningfulWords(help).length >= 3));
+
+  // T — Time-bound: timeframe selected
+  const tOk = Boolean(timeframe);
+
+  const score = [sOk, mOk, aOk, rOk, tOk].filter(Boolean).length;
+  const issues = [];
+  if (!mOk) issues.push("Add a target score between 0 and 100.");
+  if (!sOk) issues.push("Pick a learning goal above, or write a clear sentence about what you want to improve.");
+  if (!aOk) issues.push("Write a real weekly action plan (at least 5 words — avoid short answers like 'study more').");
+  if (!tOk) issues.push("Choose a check-in deadline.");
+
+  const tips = [];
+  if (bank && bank.mode === "ao3" && aoCount < aoNeeded && sOk) {
+    tips.push(`Pick 1 goal for each AO (${aoCount} of ${aoNeeded} chosen).`);
+  }
+
+  return {
+    s: sOk, m: mOk, a: aOk, r: rOk, t: tOk,
+    score,
+    ready: sOk && mOk && aOk && rOk && tOk,
+    aoCount,
+    aoNeeded,
+    issues,
+    tips,
+  };
+}
+
+// ── Subject-matched prompts (clean placeholders, zero clutter) ──
+function sgTopicPrompt(subject) {
+  const s = lc(subject);
+  if (/bio/.test(s)) return "Optional: add a topic or note (e.g. Enzymes, Cell transport)";
+  if (/chem/.test(s)) return "Optional: add a topic or note (e.g. Acids & bases, Moles)";
+  if (/phys/.test(s)) return "Optional: add a topic or note (e.g. Forces, Electricity)";
+  if (/sci/.test(s)) return "Optional: add a topic or note (e.g. Lab safety, Energy)";
+  if (/math|calc|stat/.test(s)) return "Optional: add a topic or note (e.g. Quadratics, Fractions)";
+  if (/chin|mandarin|hsk|yct/.test(s)) return "Optional: add a topic or note (e.g. Weekly characters, Listening)";
+  if (/eng|lit|esl|eal/.test(s)) return "Optional: add a topic or note (e.g. Essay paragraphs, Reading)";
+  if (/econ|bus|acc/.test(s)) return "Optional: add a topic or note (e.g. Supply & demand, Graphs)";
+  if (/hist|geo|hum/.test(s)) return "Optional: add a topic or note (e.g. Source analysis, Key dates)";
+  return "Optional: add a chapter or topic focus";
+}
+
+function sgCustomGoalPrompt(subject) {
+  const s = lc(subject);
+  if (/bio|chem|phys|sci/.test(s)) return "Write your goal (e.g. I will explain key terms and practise lab questions on [topic])";
+  if (/math|calc|stat/.test(s)) return "Write your goal (e.g. I will solve word problems step by step without rushing)";
+  if (/chin|mandarin|hsk|yct/.test(s)) return "Write your goal (e.g. I will memorise and write 15 new characters each week)";
+  return "Write your goal (e.g. I will improve my work on [topic] by practising each week)";
+}
+
+function sgPlanPrompt(subject) {
+  const s = lc(subject);
+  if (/bio|chem|phys|sci/.test(s)) return "e.g. Review notes for 20 minutes every Tuesday and Friday, and solve 5 past-paper questions before each quiz.";
+  if (/math|calc|stat/.test(s)) return "e.g. Practise 5 questions every Monday and Thursday and redo any wrong answers from homework.";
+  if (/chin|mandarin|hsk|yct/.test(s)) return "e.g. Practise 10 characters each evening and review listening clips before Friday's quiz.";
+  return "e.g. Review class notes twice a week for 20 minutes and check my practice work before the quiz.";
+}
+
+// ── Guided Goal Card & Builder (Bobaes + G1–G5 Advisors) ─────
+function sgStatusLineHtml(meta, hasGoal) {
+  if (!hasGoal) return `<span class="sg-meta-txt muted">Not set yet</span>`;
+  const st = sgStatusObj(meta.status);
+  const cls = st.cls === "ok" ? "sg-c-ok" : st.cls === "warn" ? "sg-c-warn" : st.cls === "info" ? "sg-c-info" : "muted";
+  const histTxt = meta.history && meta.history.length ? ` · ${meta.history.length} past month${meta.history.length === 1 ? "" : "s"}` : "";
+  return `<span class="sg-meta-txt"><b class="${cls}">${esc(st.label)}</b> · ${esc(meta.month)}${esc(histTxt)}</span>`;
+}
+
+function sgRenderSmartBar(ev) {
+  const msg = ev.issues.length
+    ? `<div class="sg-coach-msg warn">${esc(ev.issues[0])}</div>`
+    : ev.tips.length
+      ? `<div class="sg-coach-msg info">${esc(ev.tips[0])}</div>`
+      : `<div class="sg-coach-msg ok">✓ Ready to save</div>`;
+  return `<div class="sg-coach" aria-live="polite">${msg}</div>`;
+}
+
+function sgGoalCardHtml(st, subject, who) {
+  const g = goalOf(st.Title, subject);
+  const f = g ? g.f : {};
+  const meta = parseGoalMeta(f);
+  const bank = sgBankFor(st.Grade, subject);
+  const ro = who === "view";
+  const isOpen = S.sgOpenKey === `${st.Title}|${subject}`;
+  const needsRevise = g && meta.status === "revise";
+  const activeGoals = meta.goals || [];
+  const topicPh = sgTopicPrompt(subject);
+  const customPh = sgCustomGoalPrompt(subject);
+  const planPh = sgPlanPrompt(subject);
+
+  // Summary view (compact single-elevation card) when not editing
+  if (!isOpen && !ro) {
+    return `
+      <article class="sg-card ${needsRevise ? "sg-revise" : ""}" data-sub="${esc(subject)}" data-sid="${esc(st.Title)}">
+        <div class="sg-card-head">
+          <div>
+            <h3>${esc(subject)}</h3>
+            ${sgStatusLineHtml(meta, Boolean(g))}
+          </div>
+          <div class="sg-card-right">
+            ${!blank(f.TargetScore) ? `<span class="sg-target-num">${esc(f.TargetScore)}%</span>` : ""}
+            <button type="button" class="btn small ${g ? "" : "primary"} sg-open-btn">${g ? "Edit goal" : "Set goal"}</button>
+          </div>
+        </div>
+        ${needsRevise ? `<div class="sg-note warn"><b>Teacher note</b>${f.TeacherFeedback ? `: ${esc(f.TeacherFeedback)}` : " — click Edit goal to update your plan."}</div>` : ""}
+        ${g ? `
+          <div class="sg-summary-list">
+            ${activeGoals.length ? activeGoals.map((gl) => `<div class="sg-summary-item">${gl.group && gl.group !== "Focus" ? `<b>${esc(gl.group)}:</b> ` : ""}${esc(sgFormatGoalLine(gl))}</div>`).join("") : `<div class="sg-summary-item">${esc(f.Goal || "")}</div>`}
+          </div>
+          ${meta.cleanPlan ? `<div class="sg-summary-plan"><b>Action plan:</b> ${esc(meta.cleanPlan)}</div>` : ""}
+          ${meta.helpNeeded ? `<div class="sg-summary-plan"><b>Teacher help:</b> ${esc(meta.helpNeeded)}</div>` : ""}
+          ${!needsRevise && f.TeacherFeedback ? `<div class="sg-note"><b>Teacher feedback</b>${f.FeedbackBy ? ` (${esc(f.FeedbackBy)})` : ""}: ${esc(f.TeacherFeedback)}</div>` : ""}
+          ${meta.history.length ? `<details class="sg-hist"><summary>Previous months (${meta.history.length})</summary>${meta.history.map((h) => `<div class="sg-hist-row"><b>${esc(h.month)}</b> (${esc(h.timeframe || "")}) · Target ${blank(h.targetScore) ? "–" : esc(h.targetScore) + "%"} · ${esc(sgStatusObj(h.status).label)}<div class="small muted">${esc(sgSummarizeGoals(h.goals, 260))}</div>${h.feedback ? `<div class="small">Feedback: ${esc(h.feedback)}</div>` : ""}</div>`).join("")}</details>` : ""}
+        ` : `<p class="small muted" style="margin:8px 0 0">Not set yet — click <b>Set goal</b> to start.</p>`}
+      </article>`;
+  }
+
+  // Read-only card (if ever called with who === "view")
+  if (ro) {
+    return `
+      <article class="sg-card">
+        <div class="sg-card-head">
+          <div><h3>${esc(subject)}</h3>${sgStatusLineHtml(meta, Boolean(g))}</div>
+          ${!blank(f.TargetScore) ? `<span class="sg-target-num">${esc(f.TargetScore)}%</span>` : ""}
+        </div>
+        ${g ? `<div class="sg-summary-list">${activeGoals.map((gl) => `<div class="sg-summary-item">${gl.group && gl.group !== "Focus" ? `<b>${esc(gl.group)}:</b> ` : ""}${esc(sgFormatGoalLine(gl))}</div>`).join("")}</div>
+          ${meta.cleanPlan ? `<div class="sg-summary-plan"><b>Action plan:</b> ${esc(meta.cleanPlan)}</div>` : ""}` : `<p class="small muted">Not set yet.</p>`}
+      </article>`;
+  }
+
+  // Calm, Focused Goal Builder Drawer (open card)
+  const slots = bank.mode === "ao3"
+    ? bank.groups.slice(0, 3).map((grp, idx) => {
+        const cur = activeGoals.find((x) => x.group === grp.code) || activeGoals[idx] || {};
+        return { code: grp.code, title: grp.title, items: grp.items || [], cur };
+      })
+    : [0, 1, 2].map((idx) => {
+        const cur = activeGoals[idx] || {};
+        const allItems = bank.groups.flatMap((grp) => (grp.items || []).map((it) => ({ ...it, grp: grp.code })));
+        return { code: idx === 0 ? "Goal 1" : `Goal ${idx + 1} (optional)`, title: bank.label, items: allItems, cur, optional: idx > 0 };
+      });
+
+  const initDraft = {
+    targetScore: blank(f.TargetScore) ? "" : String(f.TargetScore),
+    goals: activeGoals,
+    actionPlan: meta.cleanPlan,
+    helpNeeded: meta.helpNeeded,
+    timeframe: meta.timeframe || (bank.monthly ? "End of Month 1" : "By Final Exam"),
+  };
+  const ev = evaluateSmartGoal(initDraft, bank);
+  const nextMonthIdx = Math.min(SG_MONTHS.length - 1, Math.max(0, SG_MONTHS.indexOf(meta.month)) + 1);
+
+  return `
+    <article class="sg-card sg-card-open" data-sub="${esc(subject)}" data-sid="${esc(st.Title)}" data-bank-mode="${esc(bank.mode)}">
+      <div class="sg-card-head">
+        <div>
+          <h3>${esc(subject)}</h3>
+          <span class="sg-meta-txt muted">${esc(bank.label)}</span>
+        </div>
+        <button type="button" class="btn small sg-close-btn">Close</button>
+      </div>
+
+      ${needsRevise ? `<div class="sg-note warn" style="margin-top:8px"><b>Teacher note:</b> ${esc(f.TeacherFeedback || "Please make your goal or action plan more specific.")}</div>` : ""}
+
+      <div class="sg-step-grid" style="margin-top:12px">
+        <label>
+          <span>1 · Target score (0–100)</span>
+          <input class="g-target" inputmode="decimal" placeholder="e.g. 85" value="${blank(f.TargetScore) ? "" : esc(f.TargetScore)}">
+        </label>
+        <label>
+          <span>Focus month</span>
+          <select class="g-month">
+            ${SG_MONTHS.map((m) => `<option value="${esc(m)}" ${meta.month === m ? "selected" : ""}>${esc(m)}</option>`).join("")}
+          </select>
+        </label>
+        <label>
+          <span>Check-in by</span>
+          <select class="g-time">
+            ${SG_TIMEFRAMES.map((tf) => `<option value="${esc(tf)}" ${(meta.timeframe || "End of Month 1") === tf ? "selected" : ""}>${esc(tf)}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+
+      <div class="sg-section">
+        <div class="sg-section-title">2 · Learning ${bank.mode === "ao3" ? "goals (AO1, AO2 & AO3)" : "goal"}</div>
+        <p class="small muted" style="margin:0 0 8px">${bank.mode === "ao3" ? "Pick one focus for each AO. Add a topic below if you like." : "Pick a goal below or choose 'Write my own goal'."}</p>
+        <div class="sg-slots">
+          ${slots.map((sl, idx) => {
+            const matchedIdx = sl.items.findIndex((it) => it.eal === sl.cur.eal || (sl.cur.syllabus && it.syllabus === sl.cur.syllabus));
+            const isCustomOnly = Boolean((sl.cur.custom || sl.cur.eal) && matchedIdx < 0);
+            const hideExtra = sl.optional && idx > 0 && !sl.cur.eal && !sl.cur.custom && idx > Math.max(0, activeGoals.length - 1);
+            return `
+              <div class="sg-slot ${hideExtra ? "sg-slot-hidden" : ""}" data-slot-idx="${idx}" data-slot-code="${esc(sl.code)}">
+                <label>
+                  <span><b>${esc(sl.code)}</b>${sl.title && bank.mode === "ao3" ? ` · ${esc(sl.title)}` : ""}</span>
+                  <select class="g-pick">
+                    <option value="">${sl.optional ? "— Optional: add another goal —" : "— Choose a goal —"}</option>
+                    ${sl.items.map((it, i) => `<option value="${i}" title="${esc(it.syllabus || it.eal)}" ${matchedIdx === i ? "selected" : ""}>${esc(it.eal)}${it.grp ? ` (${esc(it.grp)})` : ""}</option>`).join("")}
+                    <option value="__custom__" ${isCustomOnly ? "selected" : ""}>Write my own goal…</option>
+                  </select>
+                </label>
+                <input class="g-custom" maxlength="160" placeholder="${esc(isCustomOnly ? customPh : topicPh)}" value="${esc(sl.cur.custom || (isCustomOnly ? sl.cur.eal || "" : ""))}" style="margin-top:6px" ${matchedIdx < 0 && !isCustomOnly ? "hidden" : ""}>
+              </div>`;
+          }).join("")}
+        </div>
+        ${bank.mode !== "ao3" && activeGoals.length < 3 ? `<button type="button" class="btn small sg-add-slot" style="margin-top:8px">+ Add another goal</button>` : ""}
+      </div>
+
+      <div class="sg-section">
+        <div class="sg-section-title">3 · Action plan</div>
+        <label>
+          <span>What I will do each week</span>
+          <textarea class="g-plan" rows="3" maxlength="${PD().planMax}" placeholder="${esc(planPh)}">${esc(meta.cleanPlan)}</textarea>
+        </label>
+        <label style="margin-top:10px">
+          <span>How my teacher can help (optional)</span>
+          <input class="g-help" maxlength="200" placeholder="e.g. Check my practice answers or explain one tricky question after class" value="${esc(meta.helpNeeded)}">
+        </label>
+      </div>
+
+      <div class="sg-coach-mount">${sgRenderSmartBar(ev)}</div>
+
+      <div class="row" style="margin-top:12px; align-items:center; justify-content:space-between">
+        <div class="row" style="gap:8px; align-items:center">
+          <button type="button" class="btn primary small g-save">Save goal</button>
+          <span class="small muted g-state"></span>
+        </div>
+        ${g && bank.monthly && meta.month !== "Full Semester" ? `<button type="button" class="btn small sg-next-month" title="Archive this month's goal to history and start ${esc(SG_MONTHS[nextMonthIdx])}">Finish ${esc(meta.month)} &amp; start ${esc(SG_MONTHS[nextMonthIdx])} →</button>` : ""}
+      </div>
+
+      ${meta.history.length ? `<details class="sg-hist" style="margin-top:12px"><summary>Previous months (${meta.history.length})</summary>${meta.history.map((h) => `<div class="sg-hist-row"><b>${esc(h.month)}</b> (${esc(h.timeframe || "")}) · Target ${blank(h.targetScore) ? "–" : esc(h.targetScore) + "%"} · ${esc(sgStatusObj(h.status).label)}<div class="small muted">${esc(sgSummarizeGoals(h.goals, 260))}</div>${h.actionPlan ? `<div class="small muted">Plan: ${esc(h.actionPlan)}</div>` : ""}${h.feedback ? `<div class="small">Teacher feedback: ${esc(h.feedback)}</div>` : ""}</div>`).join("")}</details>` : ""}
+    </article>`;
+}
+
+function sgReadDraftFromCard(card, bank) {
+  const targetScore = $(".g-target", card)?.value.trim() || "";
+  const month = $(".g-month", card)?.value || "Month 1";
+  const timeframe = $(".g-time", card)?.value || "End of Month 1";
+  const actionPlan = $(".g-plan", card)?.value.trim() || "";
+  const helpNeeded = $(".g-help", card)?.value.trim() || "";
+  const goals = [];
+  $$(".sg-slot", card).forEach((slot) => {
+    const pick = $(".g-pick", slot);
+    const customInput = $(".g-custom", slot);
+    const code = slot.dataset.slotCode || "Focus";
+    const idx = Number(slot.dataset.slotIdx || 0);
+    const allItems = bank.mode === "ao3"
+      ? (bank.groups[idx]?.items || [])
+      : bank.groups.flatMap((grp) => (grp.items || []).map((it) => ({ ...it, grp: grp.code })));
+    const val = pick ? pick.value : "";
+    const customTxt = customInput ? customInput.value.trim() : "";
+    if (val === "__custom__") {
+      if (customTxt) goals.push({ group: code.replace(/\s*\(optional\)$/i, ""), eal: customTxt, syllabus: "", custom: customTxt, isCustomOnly: true });
+    } else if (val !== "" && allItems[Number(val)]) {
+      const it = allItems[Number(val)];
+      goals.push({ group: bank.mode === "ao3" ? code : (it.grp || code.replace(/\s*\(optional\)$/i, "")), eal: it.eal, syllabus: it.syllabus || "", custom: customTxt || "" });
+    }
+  });
+  return { targetScore, month, timeframe, goals, actionPlan, helpNeeded };
+}
+
+function sgBindGoalCards(root, enteredBy, onAfterChange) {
+  $$(".sg-open-btn", root).forEach((btn) => {
+    btn.onclick = () => {
+      const card = btn.closest(".sg-card");
+      S.sgOpenKey = `${card.dataset.sid}|${card.dataset.sub}`;
+      if (onAfterChange) onAfterChange(); else render();
+    };
+  });
+  $$(".sg-close-btn", root).forEach((btn) => {
+    btn.onclick = () => {
+      S.sgOpenKey = "";
+      if (onAfterChange) onAfterChange(); else render();
+    };
+  });
+
+  $$(".sg-card-open", root).forEach((card) => {
+    const st = S.studentMode && !S.viewAs ? S.student : (studentById(card.dataset.sid)?.f || S.student);
+    const subject = card.dataset.sub;
+    const bank = sgBankFor(st.Grade, subject);
+    const coachMount = $(".sg-coach-mount", card);
+    const isPrimaryAdv = enteredBy && /^Advisor:/i.test(enteredBy) && PD().advisorEntryGrades.includes(st.Grade);
+
+    const refreshCoach = () => {
+      const draft = sgReadDraftFromCard(card, bank);
+      const ev = evaluateSmartGoal(draft, bank);
+      if (coachMount) coachMount.innerHTML = sgRenderSmartBar(ev);
+      return { draft, ev };
+    };
+
+    // Dropdown change -> reveal topic/custom input with coherent subject-matched prompt
+    const topicPh = sgTopicPrompt(subject);
+    const customPh = sgCustomGoalPrompt(subject);
+    $$(".sg-slot", card).forEach((slot) => {
+      const pick = $(".g-pick", slot);
+      const custom = $(".g-custom", slot);
+      const idx = Number(slot.dataset.slotIdx || 0);
+      const allItems = bank.mode === "ao3"
+        ? (bank.groups[idx]?.items || [])
+        : bank.groups.flatMap((grp) => (grp.items || []).map((it) => ({ ...it, grp: grp.code })));
+      if (pick) {
+        pick.onchange = () => {
+          const val = pick.value;
+          if (val === "__custom__") {
+            if (custom) { custom.placeholder = customPh; custom.hidden = false; custom.focus(); }
+          } else if (val !== "" && allItems[Number(val)]) {
+            if (custom) { custom.placeholder = topicPh; custom.hidden = false; }
+          } else {
+            if (custom) { custom.value = ""; custom.hidden = true; }
+          }
+          refreshCoach();
+        };
+      }
+      if (custom) custom.oninput = refreshCoach;
+    });
+
+    const addSlotBtn = $(".sg-add-slot", card);
+    if (addSlotBtn) {
+      addSlotBtn.onclick = () => {
+        const nextHidden = $(".sg-slot-hidden", card);
+        if (nextHidden) nextHidden.classList.remove("sg-slot-hidden");
+        if (!$(".sg-slot-hidden", card)) addSlotBtn.hidden = true;
+      };
+    }
+
+    const tInp = $(".g-target", card); if (tInp) tInp.oninput = refreshCoach;
+    const pInp = $(".g-plan", card); if (pInp) pInp.oninput = refreshCoach;
+    const hInp = $(".g-help", card); if (hInp) hInp.oninput = refreshCoach;
+    const tmSel = $(".g-time", card); if (tmSel) tmSel.onchange = refreshCoach;
+    const moSel = $(".g-month", card);
+    if (moSel) {
+      moSel.onchange = () => {
+        if (tmSel && /^Month\s+\d/.test(moSel.value)) tmSel.value = `End of ${moSel.value}`;
+        else if (tmSel && moSel.value === "Full Semester") tmSel.value = "By Final Exam";
+        refreshCoach();
+      };
+    }
+
+    // Save button (quietly enforces SMART validation for G6-12 Bobaes; gentle for G1-G5 advisor entry)
+    const saveBtn = $(".g-save", card);
+    if (saveBtn) {
+      saveBtn.onclick = async () => {
+        const state = $(".g-state", card);
+        const { draft, ev } = refreshCoach();
+        if (!isPrimaryAdv && !ev.ready) {
+          state.style.color = "var(--bad)";
+          state.textContent = ev.issues[0] || "Please finish your goal and action plan before saving.";
+          return;
+        }
+        const n = Number(draft.targetScore);
+        if (draft.targetScore !== "" && (!Number.isFinite(n) || n < 0 || n > 100)) {
+          state.style.color = "var(--bad)";
+          state.textContent = "Target score must be 0–100.";
+          return;
+        }
+        const existing = goalOf(st.Title, subject);
+        const prevMeta = existing ? parseGoalMeta(existing.f) : { history: [], status: "pending" };
+        // If Bobae updates a "Needs revision" goal, move status back to "pending" for teacher re-check
+        const nextStatus = prevMeta.status === "revise" ? "pending" : (prevMeta.status || "pending");
+        const metaObj = {
+          v: 1,
+          month: draft.month,
+          timeframe: draft.timeframe,
+          goals: draft.goals.map(({ group, eal, syllabus, custom }) => ({ group, eal, syllabus: syllabus || "", custom: custom || "" })),
+          helpNeeded: draft.helpNeeded,
+          smart: { s: ev.s, m: ev.m, a: ev.a, r: ev.r, t: ev.t, score: ev.score },
+          status: nextStatus,
+          history: prevMeta.history || [],
+        };
+        const planText = draft.helpNeeded
+          ? `${draft.actionPlan}\nTeacher help: ${draft.helpNeeded}`.slice(0, PD().planMax)
+          : draft.actionPlan.slice(0, PD().planMax);
+        const fields = {
+          TargetScore: draft.targetScore === "" ? null : Math.round(n * 10) / 10,
+          Goal: sgSummarizeGoals(draft.goals, PD().goalMax),
+          ActionPlan: planText,
+        };
+        saveBtn.disabled = true; state.style.color = ""; state.textContent = "Saving…";
+        try {
+          await sgPatchOrPostGoal(st, subject, enteredBy, fields, metaObj);
+          state.style.color = "var(--ok)";
+          state.textContent = "Saved ✓";
+          S.sgOpenKey = "";
+          if (onAfterChange) onAfterChange(); else render();
+        } catch (e) {
+          state.style.color = "var(--bad)";
+          state.textContent = e.message;
+          saveBtn.disabled = false;
+        }
+      };
+    }
+
+    // Monthly Check-in Rotation: archive current month to history & start next month
+    const nextBtn = $(".sg-next-month", card);
+    if (nextBtn) {
+      nextBtn.onclick = async () => {
+        const existing = goalOf(st.Title, subject);
+        if (!existing) return;
+        const prevMeta = parseGoalMeta(existing.f);
+        const curIdx = Math.max(0, SG_MONTHS.indexOf(prevMeta.month));
+        const nextMonth = SG_MONTHS[Math.min(SG_MONTHS.length - 1, curIdx + 1)] || "Month 2";
+        if (!confirm(`Save ${prevMeta.month}'s goal and teacher feedback into your monthly history and start a fresh goal for ${nextMonth}?`)) return;
+        const snapshot = {
+          month: prevMeta.month,
+          timeframe: prevMeta.timeframe,
+          targetScore: existing.f.TargetScore,
+          goals: prevMeta.goals,
+          actionPlan: prevMeta.cleanPlan,
+          status: prevMeta.status,
+          feedback: existing.f.TeacherFeedback || "",
+          archivedAt: new Date().toISOString().slice(0, 10),
+        };
+        const nextHistory = [snapshot, ...(prevMeta.history || [])].slice(0, 8);
+        const nextMeta = {
+          v: 1,
+          month: nextMonth,
+          timeframe: nextMonth === "Full Semester" ? "By Final Exam" : `End of ${nextMonth}`,
+          goals: [],
+          helpNeeded: "",
+          smart: null,
+          status: "pending",
+          history: nextHistory,
+        };
+        nextBtn.disabled = true;
+        try {
+          await sgPatchOrPostGoal(st, subject, enteredBy, {
+            TargetScore: existing.f.TargetScore ?? null,
+            Goal: `[${nextMonth}] Setting new goal…`,
+            ActionPlan: "",
+            TeacherFeedback: "",
+          }, nextMeta);
+          S.sgOpenKey = `${st.Title}|${subject}`;
+          if (onAfterChange) onAfterChange(); else render();
+        } catch (e) {
+          const state = $(".g-state", card);
+          if (state) { state.style.color = "var(--bad)"; state.textContent = e.message; }
+          nextBtn.disabled = false;
+        }
+      };
+    }
+  });
+}
+
+// ── PDE Goal Award Eligibility Hints (Goal Master, Excellence, Resilience) ──
+function sgGoalAwardCandidates(grades) {
+  const normName = (s) => lc(s).replace(/\s*\(midterm\)\s*$/, "");
+  const out = [];
+  for (const g of grades) {
+    const subs = pdeSubjectsFor(g);
+    if (!subs.length) continue;
+    const rows = S.marks[g] || [];
+    const midRows = (S.midMarks || {})[g] || [];
+    for (const stObj of rosterFor(g)) {
+      const st = stObj.f, sid = st.Title;
+      if (typeof cardMalpractice === "function" && cardMalpractice(sid)) continue;
+      const myGoals = subs.map((sub) => ({ sub, row: goalOf(sid, sub) })).filter((x) => x.row);
+      if (!myGoals.length) continue;
+      let metCount = 0, exceededCount = 0, multiMonthCount = 0, scoreHitCount = 0, scoredGoals = 0;
+      for (const { sub, row } of myGoals) {
+        const meta = parseGoalMeta(row.f);
+        if (meta.status === "met") metCount++;
+        if (meta.status === "exceeded") { metCount++; exceededCount++; }
+        if ((meta.history || []).length >= 1) multiMonthCount++;
+        const mRow = rows.find((r) => r.f.StudentID === sid && r.f.Subject === sub && !blank(r.f.Score));
+        if (mRow && !blank(row.f.TargetScore)) {
+          scoredGoals++;
+          if (Number(mRow.f.Score) >= Number(row.f.TargetScore)) scoreHitCount++;
+        }
+      }
+      // Check Midterm -> Final gain
+      const myCur = rows.filter((r) => r.f.StudentID === sid && !blank(r.f.Score)).map((r) => Number(r.f.Score));
+      const myMid = midRows.filter((r) => r.f.StudentID === sid && !blank(r.f.Score)).map((r) => Number(r.f.Score));
+      const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+      const curAvg = avg(myCur), midAvg = avg(myMid);
+      const gain = curAvg !== null && midAvg !== null ? Math.round((curAvg - midAvg) * 10) / 10 : null;
+      const hadMidLow = myMid.some((v) => v < 70) || midRows.some((r) => r.f.StudentID === sid && r.f.Concern);
+
+      const picks = [];
+      // 1. Goal Master Award: consistently achieving goals
+      if (metCount >= 2 || (scoredGoals >= 2 && scoreHitCount / scoredGoals >= 0.75)) {
+        const why = metCount >= 2 ? `${metCount} goals assessed Met/Exceeded` : `Met target in ${scoreHitCount}/${scoredGoals} core subjects`;
+        picks.push({ awardName: "Purpose-Driven Education Goal Master Award", why });
+      }
+      // 2. Excellence Award: exceptional progress towards goals
+      if (exceededCount >= 1 || (gain !== null && gain >= 5 && (metCount >= 1 || scoreHitCount >= 1))) {
+        const why = exceededCount >= 1 ? `${exceededCount} goal${exceededCount === 1 ? "" : "s"} Exceeded` : `+${gain} pts Midterm→Final progress`;
+        picks.push({ awardName: "Purpose-Driven Education Excellence Award", why });
+      }
+      // 3. Resilience Award: perseverance across months or bouncing back from challenge
+      if (multiMonthCount >= 2 || (hadMidLow && gain !== null && gain >= 6)) {
+        const why = hadMidLow && gain !== null && gain >= 6
+          ? `Bounced back +${gain} pts from Midterm challenge`
+          : `Sustained ${multiMonthCount} monthly goal cycles`;
+        picks.push({ awardName: "Purpose-Driven Education Resilience Award", why });
+      }
+
+      for (const pk of picks) {
+        const cat = typeof findCatalogueAward === "function"
+          ? findCatalogueAward(pk.awardName, ["PDE", "Purpose-Driven"])
+          : { AwardName: pk.awardName, Category: "PDE", CertificateType: "Certificate of Recognition" };
+        const exists = S.awards.some((a) => a.f.StudentID === sid && normName(a.f.AwardName) === normName(cat.AwardName));
+        out.push({ g, sid, st, ...cat, why: pk.why, exists });
+      }
+    }
+  }
+  return out;
+}
+
+function sgRenderAwardHintsPanel(grades) {
+  if (!grades || !grades.length) return "";
+  const list = sgGoalAwardCandidates(grades);
+  const fresh = list.filter((x) => !x.exists);
+  if (!list.length) {
+    return `<div class="card" style="margin-top:16px">
+      <h3>PDE Goal Award hints</h3>
+      <p class="small muted" style="margin:0">As teachers mark Bobaes' goals as <b>Goal met</b> or <b>Exceeded</b> (or Bobaes complete multiple monthly cycles / strong score gains), suggestions for <b>PDE Goal Master</b>, <b>PDE Excellence</b>, and <b>PDE Resilience</b> awards will appear here automatically.</p>
+    </div>`;
+  }
+  return `<div class="card" style="margin-top:16px" id="sgAwardHints">
+    <div class="row" style="justify-content:space-between; align-items:center; margin-bottom:8px">
+      <div>
+        <h3 style="margin:0">PDE Goal Award eligibility hints</h3>
+        <span class="small muted">${fresh.length} new suggestion${fresh.length === 1 ? "" : "s"} · ${list.length - fresh.length} already in Awards list</span>
+      </div>
+      ${fresh.length ? `<button type="button" class="btn primary small" id="sgCreateAwards">Add selected to Awards</button>` : ""}
+    </div>
+    <div class="table-wrap" style="margin-bottom:0">
+      <table>
+        <thead><tr><th style="width:28px"></th><th>Grade</th><th>Bobae</th><th>Suggested PDE Award</th><th>Reason</th><th>Status</th></tr></thead>
+        <tbody>
+          ${list.map((x, i) => `<tr>
+            <td>${x.exists ? "✓" : `<input type="checkbox" class="sg-aw-chk" value="${i}" checked>`}</td>
+            <td><b>${esc(x.g)}</b></td>
+            <td>${esc(x.st.CalledName || x.st.FullName)}</td>
+            <td class="small"><b>${esc(x.AwardName)}</b></td>
+            <td class="small muted">${esc(x.why)}</td>
+            <td class="small ${x.exists ? "sg-c-ok" : "muted"}">${x.exists ? "Already awarded" : "Ready"}</td>
+          </tr>`).join("")}
+        </tbody>
+      </table>
+    </div>
+    <p class="small muted" id="sgAwState" style="margin:8px 0 0"></p>
+  </div>`;
+}
+
+function sgBindAwardHints(box, grades, onDone) {
+  const btn = $("#sgCreateAwards", box);
+  if (!btn) return;
+  const list = sgGoalAwardCandidates(grades);
+  btn.onclick = async () => {
+    const picked = $$(".sg-aw-chk", box).filter((c) => c.checked).map((c) => list[Number(c.value)]).filter((x) => x && !x.exists);
+    if (!picked.length) return;
+    btn.disabled = true; btn.textContent = "Adding…";
+    const stEl = $("#sgAwState", box);
+    try {
+      const reqs = picked.map((x) => ({
+        method: "POST",
+        url: itemsUrl(L.awards),
+        body: {
+          fields: {
+            Title: `${x.st.CalledName || x.st.FullName} – ${x.AwardName}`,
+            StudentID: x.sid,
+            FullName: x.st.FullName,
+            CalledName: x.st.CalledName || "",
+            Grade: x.g,
+            AwardName: x.AwardName,
+            Category: x.Category || "PDE",
+            CertificateType: x.CertificateType || "Certificate of Recognition",
+            ...term(),
+            GivenBy: S.meName,
+          },
+        },
+      }));
+      const res = await batch(reqs);
+      const bad = batchFailures(res);
+      await loadAwards();
+      if (bad.length && stEl) stEl.textContent = `${bad.length} award(s) could not be saved: ${bad[0]?.body?.error?.message || ""}`;
+      else if (onDone) onDone();
+    } catch (e) {
+      if (stEl) stEl.textContent = "Failed: " + e.message;
+      btn.disabled = false; btn.textContent = "Add selected to Awards";
+    }
+  };
+}
+
+// ── HOD & Admin Goal Bank Studio (PDE → Goal Bank tab) ───────
+function sgCanEditGoalBank() {
+  return isAdmin() || Boolean(deptCfg());
+}
+
+function sgBankTextFromGroups(groups) {
+  const list = groups || [];
+  const plainSingle = list.length === 1 && (!list[0].code || ["focus", "goals"].includes(lc(list[0].code)));
+  const lines = [];
+  for (const grp of list) {
+    if (!plainSingle) lines.push(`[${grp.code || "Focus"}] ${grp.title || ""}`.trim());
+    for (const it of grp.items || []) {
+      lines.push(it.syllabus && it.syllabus !== it.eal ? `${it.eal} | ${it.syllabus}` : it.eal);
+    }
+    if (!plainSingle) lines.push("");
+  }
+  return lines.join("\n").trim();
+}
+
+function sgParseBulkGoalText(text, isAo3) {
+  const groups = [];
+  let cur = null;
+  const ensureGroup = (code, title) => {
+    let found = groups.find((g) => lc(g.code) === lc(code));
+    if (!found) { found = { code, title: title || code, items: [] }; groups.push(found); }
+    cur = found;
+    return found;
+  };
+  for (const rawLine of String(text || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const hdrBracket = /^\[([^\]]+)\]\s*(.*)$/.exec(line);
+    if (hdrBracket) { ensureGroup(hdrBracket[1].trim(), hdrBracket[2].trim()); continue; }
+    if (isAo3) {
+      const hdrAo = /^(AO[1-3])\s*[:\-–]?\s*(.*)$/i.exec(line);
+      if (hdrAo && !line.includes("|") && hdrAo[2].length < 70 && !/^[-•*]/.test(line)) {
+        ensureGroup(hdrAo[1].toUpperCase(), hdrAo[2].trim() || hdrAo[1].toUpperCase());
+        continue;
+      }
+    }
+    const cleaned = line.replace(/^[-•*▪◦\d.)\s]+/, "").trim();
+    if (!cleaned) continue;
+    if (!cur) ensureGroup(isAo3 ? "AO1" : "Focus", isAo3 ? "Knowledge and understanding" : "Learning goals");
+    const [ealRaw, sylRaw] = cleaned.split("|").map((x) => x.trim());
+    if (ealRaw) cur.items.push({ eal: ealRaw, syllabus: sylRaw || "" });
+  }
+  return groups.filter((g) => g.items.length > 0);
+}
+
+async function sgSaveGoalBankToSharePoint(nextBankMap) {
+  if (!S.pde.lists[PD().lists.settings]) throw new Error("PDE Settings list is not set up yet.");
+  const body = { Json: JSON.stringify(nextBankMap) };
+  if (S.pde.goalBankItem) {
+    await graph("PATCH", `${pdeItems("settings")}/${S.pde.goalBankItem.id}/fields`, body);
+    S.pde.goalBankItem.f.Json = body.Json;
+  } else {
+    const it = await graph("POST", pdeItems("settings"), { fields: { Title: "goalBank", ...body } });
+    S.pde.goalBankItem = norm(it);
+  }
+  S.pde.goalBank = nextBankMap;
+}
+
+function viewPdeGoalBank(box) {
+  if (S.pde.loading && !S.pde.loaded) {
+    box.innerHTML = `<div class="card"><p class="small muted" style="margin:0">Loading Goal Banks…</p></div>`;
+    return;
+  }
+  if (!S.pde.loaded) {
+    box.innerHTML = notice("warn", "The PDE site isn't open yet.");
+    return;
+  }
+  const canEdit = sgCanEditGoalBank();
+  const d = deptCfg();
+  const myDept = isAdmin() ? null : (d ? d.name : null);
+
+  // Build selectable bank entries: built-in syllabus templates + any custom grade/subject overrides
+  const custom = sgCustomBanks();
+  const builtInKeys = Object.keys(SG_DEFAULTS).filter((k) => {
+    if (!myDept) return true;
+    return lc(SG_DEFAULTS[k].dept) === lc(myDept) || k === "general";
+  });
+  const customOnlyKeys = Object.keys(custom).filter((k) => !SG_DEFAULTS[k] && (!myDept || lc(custom[k].dept || "") === lc(myDept)));
+  const allKeys = [...builtInKeys, ...customOnlyKeys];
+  if (!S.sgBankSel || !allKeys.includes(S.sgBankSel)) S.sgBankSel = allKeys[0] || "igcse_bio";
+  const activeKey = S.sgBankSel;
+  const activeBank = custom[activeKey] || SG_DEFAULTS[activeKey] || SG_DEFAULTS.general;
+
+  // Live grade + subject choices from active Subjects + live classes (never stale hidden names)
+  const hiddenSet = new Set(S.subjects.filter((s) => s.f.PrintsOnCard === false).map((s) => `${s.f.Grade}::${lc(s.f.Title)}`));
+  const livePairs = [];
+  for (const g of selfEntryGrades()) {
+    const seen = new Set();
+    const addSub = (sub) => {
+      const clean = String(sub || "").trim();
+      if (!clean || seen.has(lc(clean))) return;
+      if (hiddenSet.has(`${g}::${lc(clean)}`)) return;
+      if (d && !isAdmin() && !deptMatch(d, clean)) return;
+      seen.add(lc(clean));
+      livePairs.push(`${g}::${clean}`);
+    };
+    // 1. Live classes taught in this grade
+    for (const r of allMarks()) {
+      if (classGradeOf(r) === g && (d && !isAdmin() ? deptMatch(d, r.f.Subject) : (typeof isPdeCoreName === "function" ? isPdeCoreName(r.f.Subject) : true))) addSub(r.f.Subject);
+    }
+    // 2. Active academic subjects from SharePoint Subjects list
+    for (const s of S.subjects) {
+      if (s.f.Grade === g && s.f.PrintsOnCard !== false && s.f.SubjectType !== "II" && (d && !isAdmin() ? deptMatch(d, s.f.Title) : (typeof isPdeCoreName === "function" ? isPdeCoreName(s.f.Title) : true))) addSub(s.f.Title);
+    }
+    // 3. Any PDE Settings core subjects not hidden
+    for (const sub of pdeSubjectsFor(g)) addSub(sub);
+  }
+  const allCoreSubjs = livePairs;
+
+  const textVal = sgBankTextFromGroups(activeBank.groups);
+  const isAoBank = activeBank.mode === "ao3";
+
+  box.innerHTML = `
+    <div class="sg-studio-head">
+      <div>
+        <h2 style="margin:0">Subject Goal Bank</h2>
+        <p class="small muted" style="margin:3px 0 0">${myDept ? `${esc(myDept)} Department · Paste or edit the goals Bobaes can pick for their subjects.` : "G9–G12 Science uses Cambridge AO1–AO3 dropdowns; G6–G8 Science and all other subjects use a simple goal list."}</p>
+      </div>
+    </div>
+    <div id="sgBankFlash"></div>
+
+    <div class="sg-studio-grid">
+      <section class="card" style="margin:0">
+        <div class="row" style="align-items:flex-end; margin-bottom:12px">
+          <label style="flex:1; min-width:220px">
+            <span>Select goal bank to view or edit</span>
+            <select id="sgBankPick">
+              <optgroup label="Department &amp; syllabus banks">
+                ${builtInKeys.map((k) => `<option value="${esc(k)}" ${k === activeKey ? "selected" : ""}>${esc(SG_DEFAULTS[k].label)}${custom[k] ? " (customised)" : ""}</option>`).join("")}
+              </optgroup>
+              ${customOnlyKeys.length ? `<optgroup label="Custom grade &amp; subject lists">
+                ${customOnlyKeys.map((k) => `<option value="${esc(k)}" ${k === activeKey ? "selected" : ""}>${esc(custom[k].label || k)}</option>`).join("")}
+              </optgroup>` : ""}
+            </select>
+          </label>
+          ${canEdit && allCoreSubjs.length ? `
+            <label style="min-width:220px">
+              <span>Or customise a specific grade &amp; subject</span>
+              <select id="sgNewOverride">
+                <option value="">+ Pick grade &amp; subject…</option>
+                ${allCoreSubjs.map((p) => { const [gr, su] = p.split("::"); return `<option value="${esc(p)}">${esc(gr)} · ${esc(su)}</option>`; }).join("")}
+              </select>
+            </label>` : ""}
+        </div>
+
+        <div class="row" style="gap:16px; margin-bottom:12px">
+          <label class="stu-pick"><input type="checkbox" id="sgModeAo3" ${isAoBank ? "checked" : ""} ${canEdit ? "" : "disabled"}><span><b>3-Goal AO mode</b> (AO1–AO3, for G9–G12 Science)</span></label>
+          <label class="stu-pick"><input type="checkbox" id="sgModeMonthly" ${activeBank.monthly !== false ? "checked" : ""} ${canEdit ? "" : "disabled"}><span><b>Monthly check-ins</b></span></label>
+        </div>
+
+        <label>
+          <span id="sgBankHelpLabel">${isAoBank ? "Goals list — one goal per line under [AO1], [AO2], [AO3] headings" : "Goals list — paste one goal per line"}</span>
+          <textarea id="sgBankText" rows="16" style="font-family:Consolas,monospace; font-size:12.5px; line-height:1.5" placeholder="${isAoBank ? "[AO1] Knowledge and understanding\nUse key science terms and units accurately" : "Paste one goal per line, e.g.\nShow every working step clearly\nPractise 5 past-paper questions each week"}" ${canEdit ? "" : "disabled"}>${esc(textVal)}</textarea>
+        </label>
+
+        ${canEdit ? `
+          <div class="row" style="margin-top:12px; justify-content:space-between; align-items:center">
+            <div class="row" style="gap:8px">
+              <button type="button" class="btn primary" id="sgSaveBank">Save goal bank</button>
+              <button type="button" class="btn small" id="sgPreviewRefresh">Update preview</button>
+            </div>
+            ${custom[activeKey] ? `<button type="button" class="btn small danger" id="sgResetBank">${SG_DEFAULTS[activeKey] ? "Reset to default" : "Delete override"}</button>` : ""}
+          </div>
+          <p class="small muted" style="margin:8px 0 0">Note for HODs: if saving shows a permission message, ask ICT to click <b>Setup → 7 · Sync bobaes and apply permissions</b> once to grant HOD write access to PDE Settings.</p>
+        ` : `<p class="small muted" style="margin:10px 0 0">Read-only view. Department Heads and Admins can edit goal banks.</p>`}
+      </section>
+
+      <section class="card" style="margin:0">
+        <h3 style="margin-top:0">Bobae dropdown preview</h3>
+        <p class="small muted" style="margin:0 0 12px">What Bobaes see for <b>${esc(activeBank.label)}</b>.</p>
+        <div id="sgBankPreview"></div>
+      </section>
+    </div>`;
+
+  const renderPreview = () => {
+    const isAo3 = $("#sgModeAo3", box)?.checked;
+    const lbl = $("#sgBankHelpLabel", box);
+    if (lbl) lbl.textContent = isAo3 ? "Goals list — one goal per line under [AO1], [AO2], [AO3] headings" : "Goals list — paste one goal per line";
+    const parsed = sgParseBulkGoalText($("#sgBankText", box)?.value || "", isAo3);
+    const pv = $("#sgBankPreview", box);
+    if (!pv) return;
+    if (!parsed.length) {
+      pv.innerHTML = `<p class="small muted">Paste at least one goal line on the left to preview.</p>`;
+      return;
+    }
+    const singleSimple = !isAo3 && parsed.length === 1;
+    pv.innerHTML = parsed.map((grp) => `
+      <div class="sg-pv-group">
+        ${singleSimple ? `<div class="sg-pv-head"><b>Goal list</b> <span class="muted">(${grp.items.length} options)</span></div>` : `<div class="sg-pv-head"><b>${esc(grp.code)}</b>${grp.title && grp.title !== grp.code ? ` · ${esc(grp.title)}` : ""} <span class="muted">(${grp.items.length})</span></div>`}
+        <select style="margin-bottom:8px">
+          <option>— Choose a goal —</option>
+          ${grp.items.map((it) => `<option>${esc(it.eal)}</option>`).join("")}
+          <option>Write my own goal…</option>
+        </select>
+        <ul class="sg-pv-list">
+          ${grp.items.map((it) => `<li>${esc(it.eal)}</li>`).join("")}
+        </ul>
+      </div>`).join("");
+  };
+  renderPreview();
+
+  const pickEl = $("#sgBankPick", box);
+  if (pickEl) pickEl.onchange = () => { S.sgBankSel = pickEl.value; viewPdeGoalBank(box); };
+
+  const ovEl = $("#sgNewOverride", box);
+  if (ovEl) {
+    ovEl.onchange = () => {
+      const pair = ovEl.value;
+      if (!pair) return;
+      const [gr, su] = pair.split("::");
+      const seed = sgBankFor(gr, su);
+      const next = { ...sgCustomBanks(), [pair]: { key: pair, label: `${gr} · ${su}`, dept: myDept || seed.dept || "All", mode: seed.mode, monthly: seed.monthly, groups: seed.groups } };
+      S.pde.goalBank = next;
+      S.sgBankSel = pair;
+      viewPdeGoalBank(box);
+    };
+  }
+
+  const refBtn = $("#sgPreviewRefresh", box); if (refBtn) refBtn.onclick = renderPreview;
+  const txtEl = $("#sgBankText", box); if (txtEl) txtEl.oninput = renderPreview;
+  const aoChk = $("#sgModeAo3", box); if (aoChk) aoChk.onchange = renderPreview;
+
+  const saveBtn = $("#sgSaveBank", box);
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      const isAo3 = $("#sgModeAo3", box).checked;
+      const monthly = $("#sgModeMonthly", box).checked;
+      const groups = sgParseBulkGoalText($("#sgBankText", box).value, isAo3);
+      const fb = $("#sgBankFlash", box);
+      if (!groups.length) {
+        fb.innerHTML = notice("warn", "Please paste at least one goal before saving.");
+        return;
+      }
+      const next = {
+        ...sgCustomBanks(),
+        [activeKey]: {
+          key: activeKey,
+          label: activeBank.label || activeKey,
+          dept: activeBank.dept || myDept || "All",
+          mode: isAo3 ? "ao3" : "flexible",
+          monthly,
+          groups,
+        },
+      };
+      saveBtn.disabled = true; saveBtn.textContent = "Saving…";
+      try {
+        await sgSaveGoalBankToSharePoint(next);
+        fb.innerHTML = notice("ok", `Saved "${esc(activeBank.label)}" (${groups.reduce((t, g) => t + g.items.length, 0)} goals). Bobaes will see this list right away.`);
+      } catch (e) {
+        fb.innerHTML = notice("error", `Couldn't save goal bank: ${esc(e.message)}`);
+      }
+      saveBtn.disabled = false; saveBtn.textContent = "Save goal bank";
+    };
+  }
+
+  const resetBtn = $("#sgResetBank", box);
+  if (resetBtn) {
+    resetBtn.onclick = async () => {
+      if (!confirm(`Remove custom edits for "${activeBank.label}"?`)) return;
+      const next = { ...sgCustomBanks() };
+      delete next[activeKey];
+      const fb = $("#sgBankFlash", box);
+      try {
+        await sgSaveGoalBankToSharePoint(next);
+        if (!SG_DEFAULTS[activeKey]) S.sgBankSel = builtInKeys[0] || "igcse_bio";
+        viewPdeGoalBank(box);
+      } catch (e) {
+        fb.innerHTML = notice("error", `Couldn't reset: ${esc(e.message)}`);
+      }
+    };
+  }
+}
