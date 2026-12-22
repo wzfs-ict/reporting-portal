@@ -62,12 +62,18 @@ function trDefaults() {
     gpaMode: base.gpaMode || "linear",
     scale: (base.scale || []).map((r) => [r[0] || "", r[1] || "", r[2] || "", r[3] || "", r[4] || ""]),
     customCredits: [],
+    cambridgeBasis: base.cambridgeBasis || "school",
+    cambridgeNotes: {
+      school: base.cambridgeNotes?.school || "Footnote: Grades reported for IGCSE, AS, and A-Level courses reflect WZFS school-based internal assessments only and do not include external Cambridge International examination results.",
+      cambridge: base.cambridgeNotes?.cambridge || "Footnote: Grades reported for IGCSE, AS, and A-Level courses incorporate official Cambridge International examination results alongside WZFS school-based assessments.",
+    },
   };
 }
 
 function trSettings() {
   const def = trDefaults();
   const s = TR.savedCfg || {};
+  const validBasis = ["school", "cambridge", "none"];
   return {
     ...def,
     registrar: {
@@ -79,7 +85,27 @@ function trSettings() {
     gpaMode: s.gpaMode === "banded" ? "banded" : "linear",
     scale: Array.isArray(s.scale) && s.scale.length ? s.scale.map((r) => [r[0] || "", r[1] || "", r[2] || "", r[3] || "", r[4] || ""]) : def.scale,
     customCredits: Array.isArray(s.customCredits) ? s.customCredits.filter((x) => x && x.match && Number(x.credit) > 0) : [],
+    cambridgeBasis: validBasis.includes(s.cambridgeBasis) ? s.cambridgeBasis : def.cambridgeBasis,
+    cambridgeNotes: {
+      school: typeof s.cambridgeNotes?.school === "string" ? s.cambridgeNotes.school : def.cambridgeNotes.school,
+      cambridge: typeof s.cambridgeNotes?.cambridge === "string" ? s.cambridgeNotes.cambridge : def.cambridgeNotes.cambridge,
+    },
   };
+}
+
+function trResolveCambridgeNote(cbBasis, cbNote, T0) {
+  const mode = cbBasis || T0.cambridgeBasis || "school";
+  if (mode === "none") return "";
+  if (mode === "custom") return String(cbNote || "").trim();
+  if (mode === "cambridge") return String(T0.cambridgeNotes?.cambridge || "").trim();
+  return String(T0.cambridgeNotes?.school || "").trim();
+}
+
+function trCambridgeBasisLabel(mode) {
+  if (mode === "cambridge") return "Includes official Cambridge exam results";
+  if (mode === "none") return "No footnote";
+  if (mode === "custom") return "Custom footnote";
+  return "School-based internal marks only";
 }
 
 function trAutoCredit(courseName, T0) {
@@ -113,16 +139,20 @@ function trParseInfo(item) {
     if (raw[n] && typeof raw[n] === "object") att[n] = raw[n];
   }
   const overrides = (raw._overrides && typeof raw._overrides === "object") ? { ...raw._overrides } : {};
+  const cbBasis = typeof raw._cbBasis === "string" ? raw._cbBasis : "";
+  const cbNote = typeof raw._cbNote === "string" ? raw._cbNote : "";
   return {
     gender: item?.f?.Gender || "",
     grad: item?.f?.GraduationDate || "",
     att,
     overrides,
+    cbBasis,
+    cbNote,
     item: item || null,
   };
 }
 
-function trSerializeInfoPayload(att, overrides) {
+function trSerializeInfoPayload(att, overrides, cbBasis, cbNote) {
   const out = {};
   for (const n of [9, 10, 11, 12]) {
     const row = att[n];
@@ -141,6 +171,8 @@ function trSerializeInfoPayload(att, overrides) {
     if (Number.isFinite(num) && num > 0) cleanOv[k] = num;
   }
   if (Object.keys(cleanOv).length) out._overrides = cleanOv;
+  if (cbBasis && ["school", "cambridge", "custom", "none"].includes(cbBasis)) out._cbBasis = cbBasis;
+  if (cbBasis === "custom" && String(cbNote || "").trim()) out._cbNote = String(cbNote).trim();
   return JSON.stringify(out);
 }
 
@@ -782,6 +814,7 @@ function renderTrStudent(body, main) {
   const dob = String(st.DOB || "").slice(0, 10).replace(/-/g, "/");
   const dateIso = /^\d{4}-\d{2}-\d{2}$/.test(TR.dateIssued || "") ? TR.dateIssued : trTodayIso();
   const datePrinted = trFormatIssueDate(dateIso);
+  const activeCbNote = trResolveCambridgeNote(info.cbBasis, info.cbNote, T0);
 
   body.innerHTML = `
     <datalist id="trCourseList">${courseSuggestions.map((c) => `<option value="${esc(c)}"></option>`).join("")}</datalist>
@@ -887,6 +920,20 @@ function renderTrStudent(body, main) {
               </tbody>
             </table>
           </div>
+          <div style="margin-top:10px">
+            <label><span>IGCSE / AS / A-Level marks footnote</span>
+              <select id="trCbBasis">
+                <option value="" ${!info.cbBasis ? "selected" : ""}>School default (${esc(trCambridgeBasisLabel(T0.cambridgeBasis))})</option>
+                <option value="school" ${info.cbBasis === "school" ? "selected" : ""}>School-based internal marks only</option>
+                <option value="cambridge" ${info.cbBasis === "cambridge" ? "selected" : ""}>Includes official Cambridge exam results</option>
+                <option value="custom" ${info.cbBasis === "custom" ? "selected" : ""}>Custom footnote for this bobae…</option>
+                <option value="none" ${info.cbBasis === "none" ? "selected" : ""}>Hide footnote on this transcript</option>
+              </select>
+            </label>
+            <div id="trCbCustomWrap" style="margin-top:6px" ${info.cbBasis === "custom" ? "" : "hidden"}>
+              <textarea id="trCbCustom" rows="2" maxlength="400" placeholder="e.g. IGCSE grades include official Cambridge exam results; AS/A-Level grades reflect WZFS school-based marks.">${esc(info.cbNote)}</textarea>
+            </div>
+          </div>
         </div>
 
         <div>
@@ -974,6 +1021,7 @@ function renderTrStudent(body, main) {
             ${(T0.scale || []).map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join("")}
           </tbody>
         </table>
+        <div class="tr-basis-note" id="trBasisNote" ${activeCbNote ? "" : "hidden"}>${esc(activeCbNote)}</div>
         <div class="tr-sign">
           ${T0.registrar.showSig && T0.registrar.sig ? `<img src="${esc(T0.registrar.sig)}" alt="">` : ""}
           <div><b>${esc(T0.registrar.name || "")}</b></div>
@@ -996,6 +1044,20 @@ function renderTrStudent(body, main) {
     const el = $(".tr-date", body);
     if (el) el.textContent = trFormatIssueDate(e.target.value);
   };
+  const syncCbPreview = () => {
+    const bVal = $("#trCbBasis", body)?.value || "";
+    const cWrap = $("#trCbCustomWrap", body);
+    const cText = $("#trCbCustom", body)?.value || "";
+    if (cWrap) cWrap.hidden = bVal !== "custom";
+    const noteEl = $("#trBasisNote", body);
+    if (noteEl) {
+      const txt = trResolveCambridgeNote(bVal, cText, T0);
+      noteEl.textContent = txt;
+      noteEl.hidden = !txt;
+    }
+  };
+  if ($("#trCbBasis", body)) $("#trCbBasis", body).onchange = syncCbPreview;
+  if ($("#trCbCustom", body)) $("#trCbCustom", body).oninput = syncCbPreview;
 
   // Wire Past Marks editor
   $$("[data-edg]", body).forEach((b) => {
@@ -1198,12 +1260,14 @@ function renderTrStudent(body, main) {
       }
     });
     const genderVal = $("#trGender", body).value;
+    const cbBasisVal = $("#trCbBasis", body)?.value || "";
+    const cbNoteVal = $("#trCbCustom", body)?.value || "";
     const fields = {
       Title: sid,
       StudentID: sid,
       FullName: st.FullName || "",
       GraduationDate: $("#trGrad", body).value,
-      Attendance: trSerializeInfoPayload(a, ov),
+      Attendance: trSerializeInfoPayload(a, ov, cbBasisVal, cbNoteVal),
     };
     if (genderVal) fields.Gender = genderVal;
     btn.disabled = true;
@@ -1242,6 +1306,7 @@ function renderTrStudent(body, main) {
         { Field: "Graduation Date", Value: info.grad || "" },
         { Field: "Date Issued", Value: datePrinted },
         { Field: "GPA Mode", Value: T0.gpaMode === "banded" ? "Banded 4.0" : "Linear (Year Avg x 4 / 100)" },
+        { Field: "Cambridge Marks Footnote", Value: activeCbNote || "(None)" },
         { Field: "Signatory", Value: `${T0.registrar.name} (${T0.registrar.title})` },
       ];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), "Student Info");
@@ -1640,6 +1705,8 @@ function renderTrSettings(body, main) {
     gpaMode: T0.gpaMode,
     scale: T0.scale.map((r) => [...r]),
     customCredits: T0.customCredits.map((r) => ({ ...r })),
+    cambridgeBasis: T0.cambridgeBasis,
+    cambridgeNotes: { ...T0.cambridgeNotes },
   };
 
   const paint = () => {
@@ -1739,6 +1806,30 @@ function renderTrSettings(body, main) {
           </div>
         </div>
 
+        <p class="small muted" style="margin:12px 0 0">Edit the default wording below once finalized, or override per bobae in <b>Student &amp; Past Marks</b>.</p>
+      </div>
+
+      <div class="card no-print">
+        <h3 style="margin-top:0">4 · Cambridge Marks Basis Footnote (IGCSE / AS / A-Level)</h3>
+        <p class="small muted">Printed cleanly beneath Section 4 (Grading Scale Conversion) so universities and families know whether IGCSE, AS, and A-Level grades are purely school-based marks or include official Cambridge examination results.</p>
+        <div class="row" style="margin-bottom:10px">
+          <label style="max-width:380px"><span>Default basis for all transcripts</span>
+            <select id="tsCbBasis">
+              <option value="school" ${working.cambridgeBasis === "school" ? "selected" : ""}>School-based internal marks only (default)</option>
+              <option value="cambridge" ${working.cambridgeBasis === "cambridge" ? "selected" : ""}>Includes official Cambridge exam results</option>
+              <option value="none" ${working.cambridgeBasis === "none" ? "selected" : ""}>Do not print a footnote by default</option>
+            </select>
+          </label>
+        </div>
+        <div class="tr-split">
+          <label><span>Footnote wording — School-based internal marks only</span>
+            <textarea id="tsCbSchool" rows="3" maxlength="400">${esc(working.cambridgeNotes.school)}</textarea>
+          </label>
+          <label><span>Footnote wording — Includes official Cambridge exam results</span>
+            <textarea id="tsCbCambridge" rows="3" maxlength="400">${esc(working.cambridgeNotes.cambridge)}</textarea>
+          </label>
+        </div>
+
         <div class="tr-actions-bar" style="margin-top:16px; padding-top:12px; border-top:1px solid var(--border)">
           <button type="button" class="btn primary" id="tsSave" ${!S.lists[L.transcriptInfo] ? "disabled" : ""}>Save Transcript Settings</button>
           <button type="button" class="btn" id="tsReset">${TR.resetArmed ? "Click again to confirm reset" : "Reset to school defaults"}</button>
@@ -1750,6 +1841,9 @@ function renderTrSettings(body, main) {
     $("#tsRegSig", body).oninput = (e) => { working.registrar.sig = e.target.value; };
     $("#tsShowSig", body).onchange = (e) => { working.registrar.showSig = e.target.checked; };
     $("#tsGpaMode", body).onchange = (e) => { working.gpaMode = e.target.value; };
+    $("#tsCbBasis", body).onchange = (e) => { working.cambridgeBasis = e.target.value; };
+    $("#tsCbSchool", body).oninput = (e) => { working.cambridgeNotes.school = e.target.value; };
+    $("#tsCbCambridge", body).oninput = (e) => { working.cambridgeNotes.cambridge = e.target.value; };
 
     $$("[data-sc]", body).forEach((el) => {
       el.oninput = () => {
@@ -1785,6 +1879,8 @@ function renderTrSettings(body, main) {
       working.gpaMode = d.gpaMode;
       working.scale = d.scale.map((r) => [...r]);
       working.customCredits = [];
+      working.cambridgeBasis = d.cambridgeBasis;
+      working.cambridgeNotes = { ...d.cambridgeNotes };
       flash("warn", "Loaded school defaults into the form — click Save Transcript Settings to apply.");
       paint();
     };
@@ -1805,6 +1901,11 @@ function renderTrSettings(body, main) {
         gpaMode: working.gpaMode === "banded" ? "banded" : "linear",
         scale: cleanScale,
         customCredits: cleanCustom,
+        cambridgeBasis: ["school", "cambridge", "none"].includes(working.cambridgeBasis) ? working.cambridgeBasis : "school",
+        cambridgeNotes: {
+          school: String(working.cambridgeNotes.school || "").trim(),
+          cambridge: String(working.cambridgeNotes.cambridge || "").trim(),
+        },
       };
       const fields = {
         Title: TR_CONFIG_ID,

@@ -352,13 +352,18 @@ const isLeader = () => isAdmin() || isPrincipal() || P().leadership.map(lc).incl
 const emailsOf = (s) => String(s || "").split(/[\s,;]+/).map(lc).filter((e) => e.includes("@"));
 const advisorEmails = (g) => emailsOf(P().advisors[g] && P().advisors[g].email);   // advisor + co-advisor
 const advisorGrades = () => P().grades.filter((g) => advisorEmails(g).includes(S.me));
-const canAdvise = (g) => isAdmin() || isPrincipal() || advisorGrades().includes(g);
+const canAdvise = (g) => isAdmin() || isPrincipal() || advisorGrades().includes(g) || isDivisionHeadOf(g);
 // Admin team: the only people who generate report cards (Export).
 const isReportTeam = () => isAdmin() || (P().reportTeam || []).map(lc).includes(S.me);
 const canTranscript = () => isReportTeam() || (P().transcriptTeam || []).map(lc).includes(S.me);
 const isAwardsOnly = () => (P().awardsOnly || []).map(lc).includes(S.me);
-// Division heads (e.g. Head of Primary) see their own grades read-only.
-const headGrades = () => (P().divisionHeads || {})[S.me] || [];
+// Division heads (e.g. Head of Primary for G1–G5): full advisor-level access, awards, reports & certificates strictly for their assigned grades.
+const headGrades = (who = S.me) => {
+  const map = P().divisionHeads || {};
+  const key = Object.keys(map).find((k) => lc(k) === lc(who));
+  return key ? (map[key] || []) : [];
+};
+const isDivisionHeadOf = (g, who = S.me) => headGrades(who).includes(g);
 // Department heads (config departmentHeads): read-only view of their subject across the upper school.
 const deptCfg = () => (P().departmentHeads || {})[S.me];
 // Certificate reps (config certificateReps): verify and print their department's certificates.
@@ -420,11 +425,14 @@ function tabsFor() {
   }
   const t = [["classes", "My classes"], ["awards", "Awards"]];
   if (reviewGrades().length) t.unshift(["review", canApprove() ? "Principal review" : `Review (${reviewGrades()[0]}–${reviewGrades().slice(-1)[0]})`]);
-  if (isLibrarian() || isAdmin() || certRep()) t.push(["certs", "Certificates"]);
+  if (isLibrarian() || isAdmin() || certRep() || headGrades().length) t.push(["certs", "Certificates"]);
   if (viewGrades().length) t.push(["advisor", headGrades().length && !advisorGrades().length && !isLeader() ? "Division view" : "Advisor view"]);
   if (deptCfg()) t.push(["dept", `${deptCfg().name} department`]);
   if (isReportTeam()) t.push(["export", "Report cards"], ["transcript", "Transcripts"]);
-  else if (canTranscript()) t.push(["transcript", "Transcripts"]);
+  else {
+    if (headGrades().length) t.push(["export", "Report cards"]);
+    if (canTranscript()) t.push(["transcript", "Transcripts"]);
+  }
   if (isAdmin()) t.push(["setup", "Setup"]);
   t.push(["pde", "PDE"], ["help", "Help"]);
   return t;
@@ -1253,9 +1261,10 @@ function viewReview(main) {
 function viewCerts(main) {
   const order = P().grades;
   const meRep = certRep();
+  const headScope = headGrades().length > 0 && !isAdmin() && !isLibrarian() && !isReportTeam();
   const certs = S.awards.filter((a) => !a.f.Points && a.f.CertificateType !== "Service Points")
     .map((a) => { const st = studentById(a.f.StudentID)?.f || {}; return { a, dept: deptOfCat(a.f.Category), grade: a.f.Grade || st.Grade || "", name: st.CertificateName || a.f.FullName || "", called: st.CalledName || a.f.CalledName || "" }; })
-    .filter((c) => !meRep || c.dept === meRep)
+    .filter((c) => (!meRep || c.dept === meRep) && (!headScope || headGrades().includes(c.grade)))
     .sort((x, y) => order.indexOf(x.grade) - order.indexOf(y.grade) || x.name.localeCompare(y.name) || (x.a.f.AwardName || "").localeCompare(y.a.f.AwardName || ""));
   const F = S.certF = S.certF || { grade: "", cat: "", status: "todo" };
   const cats = [...new Set(certs.map((c) => c.a.f.Category).filter(Boolean))].sort();
@@ -1268,14 +1277,16 @@ function viewCerts(main) {
   const byGrade = order.map((g) => [g, shown.filter((c) => c.grade === g)]).filter(([, l]) => l.length);
   const done = certs.filter((c) => c.a.f.Printed).length;
   const prepared = certs.filter((c) => c.a.f.NoPrint).length;
-  const canVerify = (c) => isAdmin() || isLibrarian() || (!!meRep && c.dept === meRep);
+  const canVerify = (c) => isAdmin() || isLibrarian() || (!!meRep && c.dept === meRep) || isDivisionHeadOf(c.grade);
   const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
   main.innerHTML = `
     <div class="no-print">
       <h1>Certificates</h1>
       <p class="lede"><span class="badge info">${esc(P().semester)} ${esc(P().academicYear)}</span> ${meRep
         ? `Every <b>${esc(meRep)}</b> certificate this semester. Check each award, tick <b>Verified</b>, then print — only verified certificates print. Teachers enter the awards (that is what puts them on the report card); you check and print.`
-        : `Every certificate given this semester, class by class. Department certificates print only after the department rep verifies them. Awards marked "already prepared" (DHSS, PTL) have a paper certificate already and never print here. Print the list, print the certificates, then tick them off.`}</p>
+        : headScope
+          ? `Every certificate for <b>${esc(headGrades()[0])}–${esc(headGrades().slice(-1)[0])}</b> this semester. Check each award, tick <b>Verified</b>, print certificates, and tick them off when printed.`
+          : `Every certificate given this semester, class by class. Department certificates print only after the department rep verifies them. Awards marked "already prepared" (DHSS, PTL) have a paper certificate already and never print here. Print the list, print the certificates, then tick them off.`}</p>
       <div id="flash"></div>
       <div class="stats">
         <div class="stat"><div class="k">Certificates</div><div class="v">${certs.length}</div></div>
@@ -1291,7 +1302,7 @@ function viewCerts(main) {
         ${printable.length && F.status !== "done" ? `<button class="btn primary" id="cfCerts">🎓 Print certificates (${printable.length})</button>` : ""}
         <button class="btn" id="cfXlsx">Excel</button>
         ${F.status !== "done" && printable.length ? `<button class="btn" id="cfMark">Mark all shown as printed</button>` : ""}
-        ${(meRep || isAdmin()) && F.status !== "done" && shown.some((c) => canVerify(c) && !c.a.f.Verified) ? `<button class="btn" id="cfVerify">Verify all shown</button>` : ""}
+        ${(meRep || isAdmin() || headGrades().length > 0) && F.status !== "done" && shown.some((c) => canVerify(c) && !c.a.f.Verified) ? `<button class="btn" id="cfVerify">Verify all shown</button>` : ""}
         ${waiting ? `<span class="small muted">${waiting} waiting for department verification</span>` : ""}
       </div>
     </div>
@@ -1500,7 +1511,7 @@ const teacherCatalogue = () => (S.catalogueAll || []).filter((x) => x.f.Active !
 const seasonLabel = (s) => (s === "Fall" || s === "Spring" ? s : "All year");
 // Advisor-only awards (criteria document): only the bobae's grade advisor / co-advisor, or an admin, may give them.
 const advisorOnly = (c) => c && c.f.GivenBy === "Advisors";
-const mayGive = (c, grade) => !advisorOnly(c) || isAdmin() || advisorEmails(grade).includes(S.me);
+const mayGive = (c, grade) => !advisorOnly(c) || isAdmin() || isPrincipal() || advisorEmails(grade).includes(S.me) || isDivisionHeadOf(grade);
 // Categories kept to named people (config awardCategoryGivers, e.g. PTL Awards). null = anyone may give.
 const catGivers = (cat) => { const m = P().awardCategoryGivers || {}, k = Object.keys(m).find((x) => lc(x) === lc(cat)); return k ? m[k].map(lc) : null; };
 const mayGiveCat = (cat, who = S.me) => { const g = catGivers(cat); return !g || g.includes(who) || P().admins.map(lc).includes(who); };
@@ -1649,7 +1660,7 @@ function viewAwards(main) {
   };
   $("#awSave").onclick = async () => {
     const c = current(); if (!c) return;
-    if ([...S.awSel].some((id) => !mayGive(c, studentById(id)?.f.Grade))) return flash("warn", "This award can only be given by the bobae's advisor or co-advisor.");
+    if ([...S.awSel].some((id) => !mayGive(c, studentById(id)?.f.Grade))) return flash("warn", "This award can only be given by the bobae's advisor, co-advisor, or division head.");
     if (!mayGiveCat(c.f.Category)) return flash("warn", `${c.f.Category} can only be given by ${catGivers(c.f.Category).map(nameOf).join(", ")}.`);
     // What prints on the report card: the teacher's own title, "Teacher Assistant – Subject", "Award – Month", or the catalogue name.
     // Midterm awards are marked "(Midterm)" so they're told apart from the Final ones (unless the name already says so).
@@ -1751,11 +1762,13 @@ function openGenerator(g) {
 }
 function viewExport(main) {
   const tag = `${P().semester}${P().academicYear.slice(0, 4)}`;
-  const grades = P().grades.filter((g) => rosterFor(g).length);
+  const headOnly = !isReportTeam() && headGrades().length > 0;
+  const grades = P().grades.filter((g) => rosterFor(g).length && (!headOnly || headGrades().includes(g)));
+  const scopedAwards = headOnly ? S.awards.filter((a) => grades.includes(a.f.Grade)) : S.awards;
   const totals = { certs: 0, points: 0 };
   const rows = grades.map((g) => {
     const c = gradeChecks(g), n = rosterFor(g).length;
-    const aw = S.awards.filter((a) => a.f.Grade === g), certs = aw.filter((a) => !a.f.Points).length, pts = aw.length - certs;
+    const aw = scopedAwards.filter((a) => a.f.Grade === g), certs = aw.filter((a) => !a.f.Points).length, pts = aw.length - certs;
     totals.certs += certs; totals.points += pts;
     const ready = c.classes > 0 && !c.open.length && !c.missing && c.comments === n && !c.dupes.length;
     // At Final, report cards wait for the Principal's go-ahead (Principal review tab).
@@ -1764,11 +1777,15 @@ function viewExport(main) {
   });
   const readyCount = rows.filter((r) => r.ready).length;
   const restricted = new Set(teacherCatalogue().filter(advisorOnly).map((c) => lc(c.f.Category + "|" + c.f.Title)));
-  const odd = S.awards.filter((a) => restricted.has(lc(a.f.Category + "|" + a.f.AwardName)) && !advisorEmails(a.f.Grade).includes(a.by) && !P().admins.map(lc).includes(a.by));
-  const offCat = S.awards.filter((a) => !mayGiveCat(a.f.Category, a.by));
-  const byCat = Object.entries(S.awards.reduce((m, a) => ((m[a.f.Category || "Other"] = (m[a.f.Category || "Other"] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]);
+  const odd = scopedAwards.filter((a) => restricted.has(lc(a.f.Category + "|" + a.f.AwardName))
+    && !advisorEmails(a.f.Grade).includes(a.by)
+    && !isDivisionHeadOf(a.f.Grade, a.by)
+    && !P().admins.map(lc).includes(a.by)
+    && !(P().principals || []).map(lc).includes(a.by));
+  const offCat = scopedAwards.filter((a) => !mayGiveCat(a.f.Category, a.by));
+  const byCat = Object.entries(scopedAwards.reduce((m, a) => ((m[a.f.Category || "Other"] = (m[a.f.Category || "Other"] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]);
   main.innerHTML = `
-    <h1>Report cards</h1>
+    <h1>Report cards${headOnly ? ` · ${esc(grades[0])}–${esc(grades.slice(-1)[0])}` : ""}</h1>
     <p class="lede"><span class="badge info">${esc(P().semester)} ${esc(P().academicYear)}</span> Check each grade is complete, then click <b>Generate</b>. The report cards open in a new tab, ready to check and print. No files to download or upload.</p>
     <div id="flash"></div>
     ${isMidterm() ? notice("warn", `The reporting period is <b>Midterm</b>, so these are mid-term marks. For end-of-semester report cards, ICT switches the period to <b>Final</b>.`) : ""}
@@ -1804,7 +1821,7 @@ function viewExport(main) {
       + odd.slice(0, 8).map((a) => `${esc(a.f.CalledName || a.f.FullName)} (${esc(a.f.Grade)}): ${esc(a.f.AwardName)}, by ${esc(a.byName || a.f.AwardedBy)}`).join("; ") + (odd.length > 8 ? "…" : "") + ". Check with the advisor before printing.") : ""}
     ${offCat.length ? notice("warn", `${offCat.length} award${offCat.length > 1 ? "s were" : " was"} saved in a category kept to named people (e.g. PTL Awards) by someone else: `
       + offCat.slice(0, 8).map((a) => `${esc(a.f.CalledName || a.f.FullName)} (${esc(a.f.Grade)}): ${esc(a.f.AwardName)}, by ${esc(a.byName || a.f.AwardedBy)}`).join("; ") + (offCat.length > 8 ? "…" : "") + ". Check before printing.") + (isAdmin() ? `<p><button class="btn small danger" id="delOffCat">Delete these ${offCat.length}</button></p>` : "") : ""}
-    <details class="card"><summary>Awards collected this semester: ${S.awards.length} in ${byCat.length} categories</summary>
+    <details class="card"><summary>Awards collected this semester: ${scopedAwards.length} in ${byCat.length} categories</summary>
       <div class="table-wrap" style="margin-top:10px;max-width:520px"><table><thead><tr><th>Category</th><th class="num">Given</th></tr></thead><tbody>
         ${byCat.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v}</td></tr>`).join("") || `<tr><td colspan="2" class="muted">None yet.</td></tr>`}
       </tbody></table></div>
@@ -1813,7 +1830,7 @@ function viewExport(main) {
     <details class="card"><summary>Download files instead</summary>
       <p class="small muted">Only needed if the Generate button can't open the report cards (for example, if pop-ups are blocked). Upload these at the old generator.</p>
       <div class="row">${grades.map((g) => `<button class="btn small" data-g="${esc(g)}">Marks ${esc(g)}</button>`).join("")}</div>
-      <p class="row" style="margin-top:8px"><button class="btn small" id="awardsFile">Awards file (all grades)</button><button class="btn small" id="allMarks">All grades in one marks file</button></p>
+      <p class="row" style="margin-top:8px"><button class="btn small" id="awardsFile">Awards file (${headOnly ? `${esc(grades[0])}–${esc(grades.slice(-1)[0])}` : "all grades"})</button><button class="btn small" id="allMarks">${headOnly ? `${esc(grades[0])}–${esc(grades.slice(-1)[0])} marks in one file` : "All grades in one marks file"}</button></p>
     </details>
     <p class="small muted">"Ready" means every subject is submitted, no marks are blank, every bobae has an advisor comment, and no subject is entered twice. At Final, print a grade's report cards once the Principal has given the go-ahead (Principal review tab). You can still generate a check copy before that.</p>`;
   $("#reload").onclick = async () => { $("#reload").textContent = "Loading…"; await loadAll(); render(); flash("ok", "Up to date."); };
@@ -1839,12 +1856,13 @@ function viewExport(main) {
   loadXlsx().catch(() => {});   // warm it up for the attendance file and downloads
   const withXlsx = (fn) => async () => { try { await loadXlsx(); fn(); } catch (e) { flash("error", e.message); } };
   $$("[data-g]").forEach((b) => (b.onclick = withXlsx(() => download(sheetBook(marksExportRows(b.dataset.g), "Marks"), `Marks_${b.dataset.g}_${tag}.xlsx`))));
-  $("#allMarks").onclick = withXlsx(() => download(sheetBook(P().grades.flatMap(marksExportRows), "Marks"), `Marks_AllGrades_${tag}.xlsx`));
-  const printList = () => S.awards.filter((a) => !a.f.Points).map((a) => ({
+  $("#allMarks").onclick = withXlsx(() => download(sheetBook(grades.flatMap(marksExportRows), "Marks"), `Marks_${headOnly ? `${grades[0]}-${grades.slice(-1)[0]}` : "AllGrades"}_${tag}.xlsx`));
+  const printList = () => scopedAwards.filter((a) => !a.f.Points).map((a) => ({
     Grade: a.f.Grade, Student_ID: a.f.StudentID, Certificate_Name: studentById(a.f.StudentID)?.f.CertificateName || a.f.FullName,
     Award: a.f.AwardName, Certificate_Type: a.f.CertificateType, Given_By: a.byName || a.f.AwardedBy, Printed: a.f.Printed ? "Yes" : "No" }));
   $("#awardsFile").onclick = withXlsx(() => {
-    const wb = sheetBook(awardsForGenerator(), "Awards");
+    const scopedGen = headOnly ? grades.flatMap((g) => awardsForGenerator(g)) : awardsForGenerator();
+    const wb = sheetBook(scopedGen, "Awards");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(printList()), "Certificate print list");
     download(wb, `Awards_${tag}.xlsx`);
   });
@@ -2015,7 +2033,7 @@ function viewSetup(main) {
         <label class="wide"><span>Leadership (read-only across grades), one email per line. Also add them as Owners of the SharePoint site.</span><textarea id="sLead" rows="3">${esc(p.leadership.join("\n"))}</textarea></label>
         <label class="wide"><span>Admin team: generate report cards &amp; transcripts (Report cards + Transcripts tabs). One email per line; admins are included automatically.</span><textarea id="sReport" rows="3">${esc((p.reportTeam || []).join("\n"))}</textarea></label>
         <label class="wide"><span>Transcripts access: extra staff who can open the Transcripts tab and edit Transcript Info/History (Admin team and Admins are included automatically). One email per line. After saving, click Apply permissions (step 4).</span><textarea id="sTranscript" rows="2" placeholder="name@zhongshischool.org">${esc((p.transcriptTeam || []).join("\n"))}</textarea></label>
-        <label class="wide"><span>Division heads: read-only view of their own grades. One per line, as <code>email = G1 G2 G3</code></span><textarea id="sHeads" rows="2">${esc(Object.entries(p.divisionHeads || {}).map(([e, gs]) => `${e} = ${gs.join(" ")}`).join("\n"))}</textarea></label>
+        <label class="wide"><span>Division heads: full advisor access, awards, reports &amp; certificate verification for their assigned grades. One per line, as <code>email = G1 G2 G3 G4 G5</code></span><textarea id="sHeads" rows="2">${esc(Object.entries(p.divisionHeads || {}).map(([e, gs]) => `${e} = ${gs.join(" ")}`).join("\n"))}</textarea></label>
         <label class="wide"><span>Certificate reps: check (verify) and print their department's certificates. One per line, as <code>email = Department</code> (${CERT_DEPTS.slice(0, 6).join(", ")}, School). After saving, re-run Permissions (step 4).</span><textarea id="sReps" rows="2">${esc(Object.entries(p.certificateReps || {}).map(([e, d]) => `${e} = ${d}`).join("\n"))}</textarea></label>
         <label class="wide"><span>Awards-only staff (non-teaching staff such as Exam Officer who enter Awards &amp; Service Points without My classes). One per line, as <code>email</code> or <code>email = Full Name</code>. After saving, click Save staff &amp; apply permissions (step 4).</span><textarea id="sAwardsOnly" rows="2" placeholder="rsumeg-ang@zhongshischool.org = Rakel Sumeg-ang">${esc((p.awardsOnly || []).map((e) => { const em = lc(e), custom = (S.settings?.names || {})[em]; return custom ? `${em} = ${custom}` : em; }).join("\n"))}</textarea></label>
         <label class="wide"><input type="checkbox" id="sCatchup" ${p.awardCatchup ? "checked" : ""}> Catch-up: show "(Midterm)" awards during the Final period, so advisors can finish late midterm entries.</label>

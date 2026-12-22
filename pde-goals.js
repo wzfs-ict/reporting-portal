@@ -518,6 +518,14 @@ function sgPlanPrompt(subject) {
   return "e.g. Review class notes twice a week for 20 minutes and check my practice work before the quiz.";
 }
 
+const SG_PLAN_STARTERS = [
+  "I will review my class notes twice a week for 20 minutes",
+  "I will practise 5 questions each week and check my mistakes",
+  "I will make flashcards for key terms and test myself every Friday",
+  "I will redo wrong quiz questions and ask my teacher when stuck",
+  "I will finish homework early and check my work before handing it in",
+];
+
 // ── Guided Goal Card & Builder (Bobaes + G1–G5 Advisors) ─────
 function sgStatusLineHtml(meta, hasGoal) {
   if (!hasGoal) return `<span class="sg-meta-txt muted">Not set yet</span>`;
@@ -673,6 +681,12 @@ function sgGoalCardHtml(st, subject, who) {
           <span>What I will do each week</span>
           <textarea class="g-plan" rows="3" maxlength="${PD().planMax}" placeholder="${esc(planPh)}">${esc(meta.cleanPlan)}</textarea>
         </label>
+        <div class="sg-starters">
+          <span class="small muted">Starters (click to add):</span>
+          <div class="sg-chip-row">
+            ${SG_PLAN_STARTERS.map((txt) => `<button type="button" class="sg-starter-btn" data-add-plan="${esc(txt)}">${esc(txt)}</button>`).join("")}
+          </div>
+        </div>
         <label style="margin-top:10px">
           <span>How my teacher can help (optional)</span>
           <input class="g-help" maxlength="200" placeholder="e.g. Check my practice answers or explain one tricky question after class" value="${esc(meta.helpNeeded)}">
@@ -786,6 +800,16 @@ function sgBindGoalCards(root, enteredBy, onAfterChange) {
 
     const tInp = $(".g-target", card); if (tInp) tInp.oninput = refreshCoach;
     const pInp = $(".g-plan", card); if (pInp) pInp.oninput = refreshCoach;
+    $$("[data-add-plan]", card).forEach((btn) => {
+      btn.onclick = () => {
+        if (!pInp) return;
+        const add = btn.dataset.addPlan || "";
+        const cur = pInp.value.trim();
+        pInp.value = cur ? `${cur.replace(/[.\s]+$/, "")}. ${add}.` : `${add}.`;
+        pInp.focus();
+        refreshCoach();
+      };
+    });
     const hInp = $(".g-help", card); if (hInp) hInp.oninput = refreshCoach;
     const tmSel = $(".g-time", card); if (tmSel) tmSel.onchange = refreshCoach;
     const moSel = $(".g-month", card);
