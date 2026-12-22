@@ -48,9 +48,48 @@ S.pdeWatchAll = Boolean(S.pdeWatchAll);
 const pdeMetaKey = () => "wzfs_pde_meta_v1:" + C.siteHostname + PD().sitePath;
 function clearPdeMetaCache() { try { sessionStorage.removeItem(pdeMetaKey()); } catch (_) {} }
 const pdeItems = (list) => `/sites/${S.pde.siteId}/lists/${S.pde.lists[PD().lists[list]].id}/items`;
-async function pdeRead(list) {
+// Filtered Graph list read with automatic retry + safe fallback to unfiltered read if SharePoint rejects $filter.
+async function pdeGraphAllPrefer(path) {
+  let out = [], next = path;
+  while (next) {
+    let r;
+    for (let attempt = 0; ; attempt++) {
+      r = await fetch(next.startsWith("http") ? next : GRAPH + next, {
+        method: "GET",
+        headers: {
+          Authorization: "Bearer " + await token(),
+          "Content-Type": "application/json",
+          Prefer: "HonorNonIndexedQueriesWarningMayFailRandomly",
+        },
+      });
+      if (![429, 503, 504].includes(r.status) || attempt >= 3) break;
+      await sleep((Number(r.headers.get("Retry-After")) || 1.5 * (attempt + 1)) * 1000);
+    }
+    if (!r.ok) {
+      let m = r.statusText;
+      try { m = (await r.json()).error.message || m; } catch (_) {}
+      throw Object.assign(new Error(`${m} (HTTP ${r.status})`), { status: r.status });
+    }
+    const j = await r.json();
+    out = out.concat(j.value || []);
+    next = j["@odata.nextLink"];
+  }
+  return out;
+}
+async function pdeRead(list, filterYear = "") {
   const l = S.pde.lists[PD().lists[list]]; if (!l) return [];
-  return (await graphAll(`/sites/${S.pde.siteId}/lists/${l.id}/items?$expand=fields&$top=500`)).map(norm);
+  const base = `/sites/${S.pde.siteId}/lists/${l.id}/items?$expand=fields&$top=500`;
+  if (filterYear && (list === "goals" || list === "cards")) {
+    const safeYr = String(filterYear).replace(/'/g, "''");
+    const filtered = `${base}&$filter=${encodeURIComponent(`fields/AcademicYear eq '${safeYr}'`)}`;
+    try {
+      return (await pdeGraphAllPrefer(filtered)).map(norm);
+    } catch (e) {
+      // Let cache-invalidation (404) bubble up; otherwise fall back safely to unfiltered read
+      if (e && e.status === 404) throw e;
+    }
+  }
+  return (await graphAll(base)).map(norm);
 }
 async function loadPde(forceFresh = false) {
   S.pde = { ...S.pde, err: null };
@@ -71,9 +110,15 @@ async function loadPde(forceFresh = false) {
       S.pde.lists = Object.fromEntries((await graphAll(`/sites/${site.id}/lists?$select=id,displayName,webUrl`)).map((l) => [l.displayName, l]));
       try { sessionStorage.setItem(pdeMetaKey(), JSON.stringify({ siteId: S.pde.siteId, siteUrl: S.pde.siteUrl, lists: S.pde.lists })); } catch (_) {}
     }
+    const initYear = P().academicYear || "";
     let goals, students, settings, cards;
     try {
-      [goals, students, settings, cards] = await Promise.all([pdeRead("goals"), pdeRead("students"), pdeRead("settings"), pdeRead("cards")]);
+      [goals, students, settings, cards] = await Promise.all([
+        pdeRead("goals", initYear),
+        pdeRead("students"),
+        pdeRead("settings"),
+        pdeRead("cards", initYear),
+      ]);
     } catch (e) {
       if (usedCache && [400, 404].includes(e.status)) { clearPdeMetaCache(); return loadPde(true); }
       throw e;
@@ -86,6 +131,13 @@ async function loadPde(forceFresh = false) {
     S.pde.term = js.academicYear ? { academicYear: js.academicYear, semester: js.semester } : null;
     // Bobaes can't read the marks site's settings, so the current term travels with the PDE settings.
     if (S.studentMode !== false && S.pde.term && !S.settingsItem) S.settings = { ...S.settings, ...S.pde.term };
+    // If live PDE Settings uses a different academic year than the initial config default, re-read goals & cards for that year.
+    if (S.pde.term && S.pde.term.academicYear && S.pde.term.academicYear !== initYear && !S.settingsItem) {
+      [goals, cards] = await Promise.all([
+        pdeRead("goals", S.pde.term.academicYear),
+        pdeRead("cards", S.pde.term.academicYear),
+      ]);
+    }
     S.pde.goals = goals.filter((x) => inTerm(x.f));
     S.pde.cards = cards.filter((x) => inTerm(x.f));
     S.pde.students = students;
@@ -1251,9 +1303,9 @@ function pdeListSpecs() {
   const l = PD().lists;
   return [
     { name: l.goals, kind: "goals", cols: [T("StudentID"), T("Email"), T("FullName"), T("CalledName"), T("Grade"), T("Subject"), N("TargetScore", 0, 100, "one"),
-      T("Goal", true), T("ActionPlan", true), T("GoalMeta", true), T("Semester"), T("AcademicYear"), T("TeacherFeedback", true), T("FeedbackBy"), { name: "FeedbackAt", dateTime: { format: "dateTime" } }, T("EnteredBy")] },
+      T("Goal", true), T("ActionPlan", true), T("GoalMeta", true), T("Semester"), { ...T("AcademicYear"), indexed: true }, T("TeacherFeedback", true), T("FeedbackBy"), { name: "FeedbackAt", dateTime: { format: "dateTime" } }, T("EnteredBy")] },
     { name: l.students, kind: "roster", cols: [T("Email"), T("FullName"), T("CalledName"), T("Grade"), T("PermsFor")] },
-    { name: l.cards, kind: "cards", cols: [T("StudentID"), T("Email"), T("FullName"), T("CalledName"), T("Grade"), CH("CardType", ["Yellow", "Green"]), N("Level", 0, 10, "one"), N("CardCount", 0, 500, "zero"), T("Reason", true), D("CardDate"), T("IssuedBy"), T("Semester"), T("AcademicYear")] },
+    { name: l.cards, kind: "cards", cols: [T("StudentID"), T("Email"), T("FullName"), T("CalledName"), T("Grade"), CH("CardType", ["Yellow", "Green"]), N("Level", 0, 10, "one"), N("CardCount", 0, 500, "zero"), T("Reason", true), D("CardDate"), T("IssuedBy"), T("Semester"), { ...T("AcademicYear"), indexed: true }] },
     { name: l.settings, kind: "read", cols: [T("Json", true)] },
   ];
 }
@@ -1306,10 +1358,22 @@ function bindPdeSetup() {
       try {
         if (!S.pde.lists[s.name]) { await graph("POST", `/sites/${S.pde.siteId}/lists`, { displayName: s.name, list: { template: "genericList" }, columns: s.cols }, SETUP_SCOPES); out(`Created ${s.name}`); }
         else {
-          const have = new Set((await graph("GET", `/sites/${S.pde.siteId}/lists/${S.pde.lists[s.name].id}/columns?$select=name`, null, SETUP_SCOPES)).value.map((c) => c.name));
-          const add = s.cols.filter((c) => !have.has(c.name));
+          const colsRes = (await graph("GET", `/sites/${S.pde.siteId}/lists/${S.pde.lists[s.name].id}/columns?$select=id,name,indexed`, null, SETUP_SCOPES)).value || [];
+          const haveByName = new Map(colsRes.map((c) => [c.name, c]));
+          const add = s.cols.filter((c) => !haveByName.has(c.name));
           for (const c of add) await graph("POST", `/sites/${S.pde.siteId}/lists/${S.pde.lists[s.name].id}/columns`, c, SETUP_SCOPES);
-          out(`${s.name}: ${add.length ? "added " + add.map((c) => c.name).join(", ") : "up to date"}`);
+          const idxNotes = [];
+          for (const c of s.cols.filter((x) => x.indexed)) {
+            const cur = haveByName.get(c.name);
+            if (cur && !cur.indexed) {
+              try {
+                await graph("PATCH", `/sites/${S.pde.siteId}/lists/${S.pde.lists[s.name].id}/columns/${cur.id}`, { indexed: true }, SETUP_SCOPES);
+                idxNotes.push(`indexed ${c.name}`);
+              } catch (_) {}
+            }
+          }
+          const notes = [...(add.length ? ["added " + add.map((c) => c.name).join(", ")] : []), ...idxNotes];
+          out(`${s.name}: ${notes.length ? notes.join("; ") : "up to date"}`);
         }
       } catch (e) { out(`${s.name}: FAILED ${e.message}`); }
     }

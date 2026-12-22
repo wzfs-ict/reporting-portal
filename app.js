@@ -80,6 +80,17 @@ function loadExecutiveDashboard() {
   });
   return (execDashLoading = execDashLoading || once().catch(() => once()).catch((e) => { execDashLoading = null; throw e; }));
 }
+// Student Administration Studio is only loaded for Admins & Admin team (Glen, Keating, Ryan, Peter, Andy).
+let studentAdminLoading = null;
+function loadStudentAdmin() {
+  if (typeof viewStudentAdmin === "function") return Promise.resolve();
+  const once = () => new Promise((resolve, reject) => {
+    const s = document.createElement("script"); s.src = "students.js";
+    s.onload = resolve; s.onerror = () => { s.remove(); reject(new Error("Couldn't load Bobae Administration. Check the connection and try again.")); };
+    document.head.appendChild(s);
+  });
+  return (studentAdminLoading = studentAdminLoading || once().catch(() => once()).catch((e) => { studentAdminLoading = null; throw e; }));
+}
 function notice(kind, html) { return `<div class="notice ${kind}">${html}</div>`; }
 function flash(kind, msg) {
   const el = $("#flash"); if (!el) return;
@@ -355,6 +366,7 @@ const advisorGrades = () => P().grades.filter((g) => advisorEmails(g).includes(S
 const canAdvise = (g) => isAdmin() || isPrincipal() || advisorGrades().includes(g) || isDivisionHeadOf(g);
 // Admin team: the only people who generate report cards (Export).
 const isReportTeam = () => isAdmin() || (P().reportTeam || []).map(lc).includes(S.me);
+const canStudentAdmin = () => isReportTeam();
 const canTranscript = () => isReportTeam() || (P().transcriptTeam || []).map(lc).includes(S.me);
 const isAwardsOnly = () => (P().awardsOnly || []).map(lc).includes(S.me);
 // Division heads (e.g. Head of Primary for G1–G5): full advisor-level access, awards, reports & certificates strictly for their assigned grades.
@@ -407,7 +419,7 @@ function tabsFor() {
   if (isReportTeam() && !teaches) {
     const rt = [];
     if (isLeader()) rt.push(["review", "Dashboard"]);
-    rt.push(["export", "Report cards"], ["transcript", "Transcripts"], ["certs", "Certificates"]);
+    rt.push(["export", "Report cards"], ["transcript", "Transcripts"], ["certs", "Certificates"], ["students", "Bobaes"]);
     if (hasAdvisorScope) rt.push(["advisor", headGrades().length && !advisorGrades().length ? "Division view" : "Advisor view"]);
     if (isLeader()) rt.push(["pde", "PDE"]);
     rt.push(["help", "Help"]);
@@ -428,7 +440,7 @@ function tabsFor() {
   if (isLibrarian() || isAdmin() || certRep() || headGrades().length) t.push(["certs", "Certificates"]);
   if (viewGrades().length) t.push(["advisor", headGrades().length && !advisorGrades().length && !isLeader() ? "Division view" : "Advisor view"]);
   if (deptCfg()) t.push(["dept", `${deptCfg().name} department`]);
-  if (isReportTeam()) t.push(["export", "Report cards"], ["transcript", "Transcripts"]);
+  if (isReportTeam()) t.push(["export", "Report cards"], ["transcript", "Transcripts"], ["students", "Bobaes"]);
   else {
     if (headGrades().length) t.push(["export", "Report cards"]);
     if (canTranscript()) t.push(["transcript", "Transcripts"]);
@@ -504,7 +516,7 @@ function render() {
   const main = $("#main");
   if (!account) return signInScreen(main);
   if (S.loadErr) return errorScreen(main);
-  const views = { review: viewReview, certs: viewCerts, classes: viewClasses, newclass: viewNewClass, entry: viewEntry, advisor: viewAdvisor, dept: viewDept, ptc: viewPtc, awards: viewAwards, export: viewExport, transcript: viewTranscript, setup: viewSetup, pde: viewPde, help: viewHelp, parent: viewParent, mygoals: viewMyGoals };
+  const views = { review: viewReview, certs: viewCerts, classes: viewClasses, newclass: viewNewClass, entry: viewEntry, advisor: viewAdvisor, dept: viewDept, ptc: viewPtc, awards: viewAwards, export: viewExport, transcript: viewTranscript, students: viewStudents, setup: viewSetup, pde: viewPde, help: viewHelp, parent: viewParent, mygoals: viewMyGoals };
   if (!tabsFor().some(([k]) => k === ({ newclass: "classes", entry: S.back, ptc: "advisor" }[S.tab] || S.tab))) S.tab = tabsFor()[0][0];
   const hodPreviewActive = isHodOnly() && usePreviewMode();
   if (hodPreviewActive) {
@@ -1021,6 +1033,14 @@ function viewTranscript(main) {
   loadTranscriptStudio()
     .then(() => { if (S.tab === "transcript") viewTranscriptStudio(main); })
     .catch((e) => { if (S.tab === "transcript") main.innerHTML = notice("error", esc(e.message || "Couldn't load Transcript Studio.")); });
+}
+function viewStudents(main) {
+  if (!canStudentAdmin()) return (main.innerHTML = `<p class="muted">Not available.</p>`);
+  if (typeof viewStudentAdmin === "function") return viewStudentAdmin(main);
+  main.innerHTML = `<div class="center muted">Loading Bobae Administration…</div>`;
+  loadStudentAdmin()
+    .then(() => { if (S.tab === "students") viewStudentAdmin(main); })
+    .catch((e) => { if (S.tab === "students") main.innerHTML = notice("error", esc(e.message || "Couldn't load Bobae Administration.")); });
 }
 function viewAdvisor(main) {
   const grades = viewGrades();
@@ -1878,7 +1898,7 @@ const D = (name) => ({ name, dateTime: { format: "dateOnly" } });
 // kind: "read" = staff read only; "entry" = staff contribute, item-level privacy; "marks" = entry + advisor Design
 function listSpecs() {
   const specs = [
-    { name: L.students, kind: "read", cols: [T("FullName"), T("CalledName"), T("CertificateName"), T("Grade"), T("Email"), T("Department"), T("Joined"), CH("Status", ["Active", "Withdrawn"]), T("DOB")] },
+    { name: L.students, kind: "read", cols: [T("FullName"), T("CalledName"), T("CertificateName"), T("Grade"), T("Email"), T("Department"), T("Joined"), CH("Status", ["Active", "Withdrawn"]), T("DOB"), T("KoreanName"), T("Transport")] },
     { name: L.subjects, kind: "read", cols: [T("Grade"), CH("SubjectType", ["I", "II"]), T("Teacher"), B("PrintsOnCard"), N("SortOrder")] },
     { name: L.catalogue, kind: "read", cols: [T("Category"), T("CertificateType"), CH("Season", ["Both", "Fall", "Spring"]), CH("Dept", CERT_DEPTS), T("Criteria", true), B("AskMonth"), B("CustomTitle"), T("GivenBy"), B("Active"), N("SortOrder")] },
     { name: L.settings, kind: "read", cols: [T("Json", true)] },
@@ -2148,7 +2168,9 @@ function viewSetup(main) {
       Title: col(r, "Student_ID", "StudentID", "ID"), FullName: col(r, "Full_Name", "Name"), CalledName: col(r, "Called_Name", "Nickname"),
       CertificateName: col(r, "Certificate_Name"), Grade: col(r, "Grade"), Email: lc(col(r, "Email")), Department: col(r, "Department"),
       Joined: col(r, "Joined"), Status: col(r, "Status") === "Withdrawn" ? "Withdrawn" : "Active",
-      ...((d) => d ? { DOB: d } : {})(col(r, "DOB", "Date_of_Birth", "Date of birth", "BOD")) })).filter((r) => r.Title && r.FullName);
+      ...((d) => d ? { DOB: d } : {})(col(r, "DOB", "Date_of_Birth", "Date of birth", "BOD")),
+      ...((k) => k ? { KoreanName: k } : {})(col(r, "Korean_Name", "KoreanName", "Korean")),
+      ...((t) => t ? { Transport: t } : {})(col(r, "Transport", "Transportation", "Boarding")) })).filter((r) => r.Title && r.FullName);
     const unknownGrades = [...new Set(recs.map((r) => r.Grade).filter((g) => !P().grades.includes(g)))];
     const dupes = [...new Set(recs.map((r) => r.Title).filter((id, i, a) => a.indexOf(id) !== i))];
     if (dupes.length) throw new Error(`The same Student ID appears more than once: ${dupes.map((id) => `${id} (${recs.filter((r) => r.Title === id).map((r) => r.Grade).join(" and ")})`).join(", ")}. Fix the workbook so each bobae has one row, then import again. Nothing was imported.`);
@@ -3076,6 +3098,10 @@ async function applyPermissions(specs, staffEmails, out) {
     if (s.name === L.awards) {   // division heads review every award in their grades; the librarian ticks certificates as printed; reps verify their department
       const more = [...new Set([...heads.map(([e]) => e), ...librarians, ...certReps])].filter((e) => !reportTeam.includes(e));
       await design(more); if (more.length) extra += ` · Division heads and librarian (${more.length}): Design`;
+    }
+    if (s.name === L.students || s.name === L.photos) {   // Admin team (Glen, Keating, Ryan, Peter, Andy) manages roster & photos
+      for (const e of reportTeam) await sp("POST", `${base}/roleassignments/addroleassignment(principalid=${await userId(e)},roledefid=${role(3)})`);
+      if (reportTeam.length) extra += ` · Admin team (${reportTeam.length}): Contribute (roster & photos)`;
     }
     if (s.kind !== "read") {   // Admin team reads every grade's marks, comments and awards to make report cards
       await design(reportTeam); extra += ` · Admin team (${reportTeam.length}): Design`;

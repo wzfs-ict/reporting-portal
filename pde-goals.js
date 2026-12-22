@@ -334,9 +334,10 @@ function sgSummarizeGoals(goals, maxLen = 195) {
 }
 
 // Resilient write to PDE Goals: writes GoalMeta when column exists, falls back cleanly if SharePoint hasn't added GoalMeta yet.
+// Includes duplicate-safe retry on HTTP 429/503/504 bursts during homeroom goal-setting.
 async function sgPatchOrPostGoal(st, subject, enteredBy, fields, metaObj) {
   const metaStr = JSON.stringify(metaObj);
-  const existing = goalOf(st.Title, subject);
+  let existing = goalOf(st.Title, subject);
   const withMeta = { ...fields, GoalMeta: metaStr };
   const tryWrite = async (payload) => {
     if (existing) {
@@ -344,7 +345,7 @@ async function sgPatchOrPostGoal(st, subject, enteredBy, fields, metaObj) {
       Object.assign(existing.f, payload);
       return existing;
     }
-    const it = await graph("POST", pdeItems("goals"), {
+    const postBody = {
       fields: {
         Title: `${st.CalledName || st.FullName} – ${subject}`,
         StudentID: st.Title,
@@ -357,10 +358,31 @@ async function sgPatchOrPostGoal(st, subject, enteredBy, fields, metaObj) {
         EnteredBy: enteredBy,
         ...payload,
       },
-    });
-    const created = norm(it);
-    S.pde.goals.push(created);
-    return created;
+    };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const it = await graph("POST", pdeItems("goals"), postBody);
+        const created = norm(it);
+        S.pde.goals.push(created);
+        return created;
+      } catch (err) {
+        if (![429, 503, 504].includes(err?.status) || attempt >= 3) throw err;
+        // Back off with jitter, then verify the row did not already land before retrying POST (prevents duplicates).
+        const waitMs = (1200 * (attempt + 1)) + Math.floor(Math.random() * 600);
+        await sleep(waitMs);
+        try {
+          const fresh = (await pdeRead("goals", P().academicYear)).filter((x) => inTerm(x.f));
+          const landed = fresh.find((g) => g.f.StudentID === st.Title && g.f.Subject === subject);
+          if (landed) {
+            S.pde.goals = fresh;
+            existing = landed;
+            await graph("PATCH", `${pdeItems("goals")}/${landed.id}/fields`, payload);
+            Object.assign(landed.f, payload);
+            return landed;
+          }
+        } catch (_) {}
+      }
+    }
   };
   try {
     return await tryWrite(withMeta);
@@ -1117,12 +1139,58 @@ function sgParseBulkGoalText(text, isAo3) {
   return groups.filter((g) => g.items.length > 0);
 }
 
+const SG_BANK_MAX_CHARS = 60000; // Safe margin below SharePoint's 63,999-character plain multi-line text limit
+
+function sgGoalBankSizeChars(map = sgCustomBanks()) {
+  try { return JSON.stringify(map || {}).length; } catch (_) { return 0; }
+}
+
+// Merge-before-save: re-reads the live goalBank item right before writing so two HODs saving different subjects never overwrite each other.
+async function sgSaveGoalBankDelta(key, entryOrNull) {
+  if (!S.pde.lists[PD().lists.settings]) throw new Error("PDE Settings list is not set up yet.");
+  let freshItem = S.pde.goalBankItem;
+  let merged = { ...sgCustomBanks() };
+  try {
+    const freshRows = await pdeRead("settings");
+    const live = freshRows.find((x) => x.f.Title === "goalBank") || null;
+    if (live) {
+      freshItem = live;
+      const parsed = JSON.parse(live.f.Json || "{}");
+      if (parsed && typeof parsed === "object") merged = { ...parsed };
+    }
+  } catch (_) {}
+
+  if (entryOrNull === null) delete merged[key];
+  else merged[key] = entryOrNull;
+
+  const jsonStr = JSON.stringify(merged);
+  if (jsonStr.length > SG_BANK_MAX_CHARS) {
+    throw new Error(`Goal Bank size (${(jsonStr.length / 1024).toFixed(1)} KB) exceeds the safe 58 KB SharePoint column limit. Trim unused overrides or shorten goal lines before saving.`);
+  }
+
+  const body = { Json: jsonStr };
+  if (freshItem && freshItem.id) {
+    await graph("PATCH", `${pdeItems("settings")}/${freshItem.id}/fields`, body);
+    freshItem.f.Json = jsonStr;
+    S.pde.goalBankItem = freshItem;
+  } else {
+    const it = await graph("POST", pdeItems("settings"), { fields: { Title: "goalBank", ...body } });
+    S.pde.goalBankItem = norm(it);
+  }
+  S.pde.goalBank = merged;
+  return merged;
+}
+
 async function sgSaveGoalBankToSharePoint(nextBankMap) {
   if (!S.pde.lists[PD().lists.settings]) throw new Error("PDE Settings list is not set up yet.");
-  const body = { Json: JSON.stringify(nextBankMap) };
+  const jsonStr = JSON.stringify(nextBankMap || {});
+  if (jsonStr.length > SG_BANK_MAX_CHARS) {
+    throw new Error(`Goal Bank size (${(jsonStr.length / 1024).toFixed(1)} KB) exceeds the safe 58 KB SharePoint column limit.`);
+  }
+  const body = { Json: jsonStr };
   if (S.pde.goalBankItem) {
     await graph("PATCH", `${pdeItems("settings")}/${S.pde.goalBankItem.id}/fields`, body);
-    S.pde.goalBankItem.f.Json = body.Json;
+    S.pde.goalBankItem.f.Json = jsonStr;
   } else {
     const it = await graph("POST", pdeItems("settings"), { fields: { Title: "goalBank", ...body } });
     S.pde.goalBankItem = norm(it);
@@ -1183,6 +1251,10 @@ function viewPdeGoalBank(box) {
 
   const textVal = sgBankTextFromGroups(activeBank.groups);
   const isAoBank = activeBank.mode === "ao3";
+  const bankChars = sgGoalBankSizeChars(custom);
+  const bankKb = (bankChars / 1024).toFixed(1);
+  const bankMaxKb = (SG_BANK_MAX_CHARS / 1024).toFixed(0);
+  const bankWarn = bankChars > SG_BANK_MAX_CHARS * 0.75;
 
   box.innerHTML = `
     <div class="sg-studio-head">
@@ -1190,6 +1262,7 @@ function viewPdeGoalBank(box) {
         <h2 style="margin:0">Subject Goal Bank</h2>
         <p class="small muted" style="margin:3px 0 0">${myDept ? `${esc(myDept)} Department · Paste or edit the goals Bobaes can pick for their subjects.` : "G9–G12 Science uses Cambridge AO1–AO3 dropdowns; G6–G8 Science and all other subjects use a simple goal list."}</p>
       </div>
+      <span class="small ${bankWarn ? "sg-c-warn" : "muted"}" id="sgBankSize" title="Custom goal bank overrides are stored in PDE Settings (merge-safe across concurrent HOD edits)">Storage: ${bankKb} / ${bankMaxKb} KB</span>
     </div>
     <div id="sgBankFlash"></div>
 
@@ -1305,20 +1378,23 @@ function viewPdeGoalBank(box) {
         fb.innerHTML = notice("warn", "Please paste at least one goal before saving.");
         return;
       }
-      const next = {
-        ...sgCustomBanks(),
-        [activeKey]: {
-          key: activeKey,
-          label: activeBank.label || activeKey,
-          dept: activeBank.dept || myDept || "All",
-          mode: isAo3 ? "ao3" : "flexible",
-          monthly,
-          groups,
-        },
+      const entry = {
+        key: activeKey,
+        label: activeBank.label || activeKey,
+        dept: activeBank.dept || myDept || "All",
+        mode: isAo3 ? "ao3" : "flexible",
+        monthly,
+        groups,
       };
       saveBtn.disabled = true; saveBtn.textContent = "Saving…";
       try {
-        await sgSaveGoalBankToSharePoint(next);
+        const savedMap = await sgSaveGoalBankDelta(activeKey, entry);
+        const szEl = $("#sgBankSize", box);
+        if (szEl) {
+          const ch = sgGoalBankSizeChars(savedMap);
+          szEl.textContent = `Storage: ${(ch / 1024).toFixed(1)} / ${(SG_BANK_MAX_CHARS / 1024).toFixed(0)} KB`;
+          szEl.className = `small ${ch > SG_BANK_MAX_CHARS * 0.75 ? "sg-c-warn" : "muted"}`;
+        }
         fb.innerHTML = notice("ok", `Saved "${esc(activeBank.label)}" (${groups.reduce((t, g) => t + g.items.length, 0)} goals). Bobaes will see this list right away.`);
       } catch (e) {
         fb.innerHTML = notice("error", `Couldn't save goal bank: ${esc(e.message)}`);
@@ -1331,11 +1407,9 @@ function viewPdeGoalBank(box) {
   if (resetBtn) {
     resetBtn.onclick = async () => {
       if (!confirm(`Remove custom edits for "${activeBank.label}"?`)) return;
-      const next = { ...sgCustomBanks() };
-      delete next[activeKey];
       const fb = $("#sgBankFlash", box);
       try {
-        await sgSaveGoalBankToSharePoint(next);
+        await sgSaveGoalBankDelta(activeKey, null);
         if (!SG_DEFAULTS[activeKey]) S.sgBankSel = builtInKeys[0] || "igcse_bio";
         viewPdeGoalBank(box);
       } catch (e) {
