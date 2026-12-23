@@ -30,11 +30,13 @@ const TR = {
   editKey: "",            // `${studentId}|${editGrade}`
   pasteOpen: false,
   pasteText: "",
-  bulkMode: "file",       // "file" | "paste"
+  bulkMode: "file",       // "file" | "paste" | "pdf"
   bulkFileName: "",
   bulkPaste: "",
   bulkParsed: null,       // { valid: [], errors: [] }
   bulkBusy: false,
+  pdfDocs: [],            // extracted old Report Card PDFs ready for review / export / import
+  pdfBusy: false,
   dateIssued: "",
   pendingOv: new Map(),   // sid -> { "grade|course": credit } unsaved override previews
   resetArmed: false,
@@ -1350,19 +1352,380 @@ function renderTrStudent(body, main) {
   };
 }
 
-// ── Sub-tab 3: Bulk Excel Upload & Multi-Student Paste ───────
+// ── Sub-tab 3: Bulk Excel Upload, Multi-Student Paste & Report Card PDF Extractor ──
+function trNormPersonName(s) {
+  return String(s || "")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[_.,-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
 function trResolveStudent(rawId, rawName) {
   const idClean = lc(rawId);
-  const nameClean = lc(rawName);
+  const nameRaw = String(rawName || "").trim();
+  const nameClean = lc(nameRaw);
+  const all = S.students || [];
   if (idClean) {
-    const byId = S.students.find((s) => lc(s.f.Title) === idClean);
+    const byId = all.find((s) => lc(s.f.Title) === idClean);
     if (byId) return byId;
   }
-  if (nameClean) {
-    const byName = S.students.find((s) => lc(s.f.FullName) === nameClean);
-    if (byName) return byName;
+  if (!nameClean) return null;
+
+  // 1. Exact FullName or CertificateName match
+  const exact = all.find((s) => lc(s.f.FullName) === nameClean || lc(s.f.CertificateName) === nameClean);
+  if (exact) return exact;
+
+  // 2. Normalized match (strips "(Nickname)", underscores, punctuation)
+  const norm = trNormPersonName(nameRaw);
+  if (!norm) return null;
+  const byNorm = all.find((s) => trNormPersonName(s.f.FullName) === norm || trNormPersonName(s.f.CertificateName) === norm);
+  if (byNorm) return byNorm;
+
+  // 3. Reversed word order (e.g. "Lee Seoyeon" <-> "Seoyeon Lee")
+  const tokens = norm.split(" ").filter(Boolean);
+  if (tokens.length >= 2) {
+    const rev = [...tokens].reverse().join(" ");
+    const sorted = [...tokens].sort().join(" ");
+    const byRev = all.find((s) => {
+      const fn = trNormPersonName(s.f.FullName);
+      if (fn === rev) return true;
+      const ft = fn.split(" ").filter(Boolean);
+      return ft.length === tokens.length && [...ft].sort().join(" ") === sorted;
+    });
+    if (byRev) return byRev;
+  }
+
+  // 4. Nickname in parentheses + surname (e.g. "Seoyeon Lee (Vivian)" or "Vivian Lee")
+  const parenM = /\(([^)]+)\)/.exec(nameRaw);
+  const nick = parenM ? trNormPersonName(parenM[1]) : "";
+  const byNick = all.find((s) => {
+    const called = trNormPersonName(s.f.CalledName);
+    const fullTokens = trNormPersonName(s.f.FullName).split(" ").filter(Boolean);
+    if (!called || !fullTokens.length) return false;
+    if (nick && called === nick && tokens.some((t) => fullTokens.includes(t))) return true;
+    return tokens.includes(called) && tokens.some((t) => t !== called && fullTokens.includes(t));
+  });
+  return byNick || null;
+}
+
+// ── Pure-JS Report Card PDF AcroForm Extractor (zero dependencies, 100% client-side) ──
+async function trInflatePdfStream(bytes) {
+  if (typeof DecompressionStream === "function") {
+    const run = async (fmt) => {
+      const ds = new DecompressionStream(fmt);
+      const w = ds.writable.getWriter();
+      w.write(bytes);
+      w.close();
+      const out = await new Response(ds.readable).arrayBuffer();
+      return new Uint8Array(out);
+    };
+    try { return await run("deflate"); } catch (_) {}
+    try { return await run("deflate-raw"); } catch (_) {}
+  }
+  // Fallback for Node test environments
+  if (typeof require === "function") {
+    try { return new Uint8Array(require("zlib").inflateSync(bytes)); } catch (_) {}
   }
   return null;
+}
+
+function trBytesToLatin1(bytes) {
+  let out = "";
+  const CHUNK = 32768;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    out += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + CHUNK, bytes.length)));
+  }
+  return out;
+}
+
+function trDecodePdfString(raw) {
+  if (!raw) return "";
+  let u = "";
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "\\" && i + 1 < raw.length) {
+      const n = raw[++i];
+      if (n === "n") u += "\n";
+      else if (n === "r") u += "\r";
+      else if (n === "t") u += "\t";
+      else if (n === "b") u += "\b";
+      else if (n === "f") u += "\f";
+      else if (n === "\r" || n === "\n") {
+        if (n === "\r" && raw[i + 1] === "\n") i++;
+      } else if (n >= "0" && n <= "7") {
+        let oct = n;
+        while (oct.length < 3 && i + 1 < raw.length && raw[i + 1] >= "0" && raw[i + 1] <= "7") oct += raw[++i];
+        u += String.fromCharCode(parseInt(oct, 8));
+      } else {
+        u += n;
+      }
+    } else {
+      u += raw[i];
+    }
+  }
+  if (u.length >= 2 && u.charCodeAt(0) === 0xFE && u.charCodeAt(1) === 0xFF) {
+    let dec = "";
+    for (let i = 2; i + 1 < u.length; i += 2) dec += String.fromCharCode((u.charCodeAt(i) << 8) | u.charCodeAt(i + 1));
+    return dec;
+  }
+  return u;
+}
+
+function trReadPdfDictString(dict, key) {
+  const re = new RegExp(`/${key}\\s*(\\(|<)`);
+  const m = re.exec(dict);
+  if (!m) return null;
+  let i = m.index + m[0].length - 1;
+  if (dict[i] === "<") {
+    const end = dict.indexOf(">", i + 1);
+    if (end < 0) return "";
+    const hex = dict.slice(i + 1, end).replace(/\s+/g, "");
+    const bytes = new Uint8Array(Math.floor(hex.length / 2));
+    for (let j = 0; j < bytes.length; j++) bytes[j] = parseInt(hex.slice(j * 2, j * 2 + 2), 16);
+    if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) {
+      let dec = "";
+      for (let j = 2; j + 1 < bytes.length; j += 2) dec += String.fromCharCode((bytes[j] << 8) | bytes[j + 1]);
+      return dec;
+    }
+    try { return new TextDecoder("utf-8").decode(bytes); } catch (_) { return trBytesToLatin1(bytes); }
+  }
+  let depth = 1;
+  let raw = "";
+  i++;
+  while (i < dict.length && depth > 0) {
+    if (dict[i] === "\\" && i + 1 < dict.length) {
+      raw += dict[i] + dict[i + 1];
+      i += 2;
+      continue;
+    }
+    if (dict[i] === "(") depth++;
+    else if (dict[i] === ")") {
+      depth--;
+      if (depth === 0) break;
+    }
+    raw += dict[i++];
+  }
+  return trDecodePdfString(raw);
+}
+
+function trNormAcademicYear(raw) {
+  const s = String(raw || "").trim();
+  const m = s.match(/(20\d{2})\s*[-–/]\s*(?:20)?(\d{2})/);
+  return m ? `${m[1]}-${m[2]}` : s;
+}
+
+function trGuessNameFromFilename(fileName) {
+  return String(fileName || "")
+    .replace(/\.pdf$/i, "")
+    .replace(/[_–—]+/g, " ")
+    .replace(/\b20\d{2}\s*[-–]?\s*(?:20)?\d{2}\b/g, " ")
+    .replace(/\b(report\s*card|wzfs|fall|spring|semester|sem\s*[12]|s[12]|final|midterm|g(?:rade)?\s*(?:9-?[12]|1[0-2]|[1-9]))\b/gi, " ")
+    .replace(/[-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function trExtractReportCardPdf(arrayBuffer, fileName) {
+  const bytes = new Uint8Array(arrayBuffer);
+  const str = trBytesToLatin1(bytes);
+  const objs = new Map();
+
+  // 1. Parse direct objects
+  const directRe = /(\d+)\s+0\s+obj\b([\s\S]*?)endobj/g;
+  let m;
+  while ((m = directRe.exec(str)) !== null) {
+    objs.set(Number(m[1]), { body: m[2], start: m.index });
+  }
+
+  // 2. Decompress PDF 1.5+ /ObjStm compressed object streams
+  for (const [, entry] of [...objs.entries()]) {
+    if (!/\/Type\s*\/ObjStm\b/.test(entry.body)) continue;
+    const firstM = /\/First\s+(\d+)/.exec(entry.body);
+    if (!firstM) continue;
+    const sIdx = str.indexOf("stream", entry.start);
+    if (sIdx < 0) continue;
+    let absStart = sIdx + 6;
+    if (bytes[absStart] === 13 && bytes[absStart + 1] === 10) absStart += 2;
+    else if (bytes[absStart] === 10 || bytes[absStart] === 13) absStart += 1;
+    const absEnd = str.indexOf("endstream", absStart);
+    if (absEnd < 0) continue;
+    const inflated = await trInflatePdfStream(bytes.subarray(absStart, absEnd));
+    if (!inflated) continue;
+    const out = trBytesToLatin1(inflated);
+    const first = Number(firstM[1]);
+    const header = out.slice(0, first).trim().split(/\s+/).map(Number);
+    for (let i = 0; i + 1 < header.length; i += 2) {
+      const oid = header[i];
+      const off = header[i + 1];
+      const nextOff = i + 3 < header.length ? header[i + 3] : (out.length - first);
+      objs.set(oid, { body: out.slice(first + off, first + nextOff), start: -1 });
+    }
+  }
+
+  // 3. Identify Page 1 and its MediaBox + Annots list
+  let page1Id = null;
+  for (const [, entry] of objs.entries()) {
+    if (/\/Type\s*\/Pages\b/.test(entry.body)) {
+      const km = /\/Kids\s*\[\s*(\d+)\s+0\s+R/.exec(entry.body);
+      if (km) { page1Id = Number(km[1]); break; }
+    }
+  }
+  let pageW = 540;
+  let pageH = 780;
+  let page1Annots = null;
+  if (page1Id && objs.has(page1Id)) {
+    const p1 = objs.get(page1Id).body;
+    const mb = /\/MediaBox\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/.exec(p1);
+    if (mb) {
+      pageW = Math.max(100, Number(mb[3]) - Number(mb[1]));
+      pageH = Math.max(100, Number(mb[4]) - Number(mb[2]));
+    }
+    const amInline = /\/Annots\s*\[([\s\S]*?)\]/.exec(p1);
+    const amRef = /\/Annots\s+(\d+)\s+0\s+R/.exec(p1);
+    const annotSrc = amInline ? amInline[1] : (amRef && objs.has(Number(amRef[1])) ? objs.get(Number(amRef[1])).body : "");
+    if (annotSrc) {
+      page1Annots = new Set([...annotSrc.matchAll(/(\d+)\s+0\s+R/g)].map((x) => Number(x[1])));
+    }
+  }
+
+  // 4. Collect Page 1 AcroForm widgets with coordinates & values
+  const widgets = [];
+  for (const [id, entry] of objs.entries()) {
+    if (page1Annots && !page1Annots.has(id)) continue;
+    const b = entry.body;
+    const rectM = /\/Rect\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/.exec(b);
+    if (!rectM) continue;
+    // Value may live on the widget itself or its /Parent field
+    let val = trReadPdfDictString(b, "V");
+    if (val === null) {
+      const pm = /\/Parent\s+(\d+)\s+0\s+R/.exec(b);
+      if (pm && objs.has(Number(pm[1]))) val = trReadPdfDictString(objs.get(Number(pm[1])).body, "V");
+    }
+    const cleanVal = String(val || "").replace(/[\r\n]+/g, " ").trim();
+    const x1 = Number(rectM[1]);
+    const y1 = Number(rectM[2]);
+    const x2 = Number(rectM[3]);
+    const y2 = Number(rectM[4]);
+    const tName = trReadPdfDictString(b, "T") || "";
+    widgets.push({
+      id,
+      t: tName,
+      val: cleanVal,
+      x: x1,
+      y: (y1 + y2) / 2,
+      nx: x1 / pageW,
+      ny: ((y1 + y2) / 2) / pageH,
+    });
+  }
+
+  const warnings = [];
+  if (!widgets.length) {
+    warnings.push("No fillable form fields found — this PDF may be scanned or flattened.");
+  }
+
+  // 5. Extract Header fields (School Year, Student Name, Grade, Semester)
+  let year = "";
+  let rawName = "";
+  let grade = "";
+  let sem = null;
+
+  for (const w of widgets) {
+    if (!w.val) continue;
+    if (!year && w.ny >= 0.84 && w.nx <= 0.4 && /20\d{2}\s*[-–/]\s*(?:20)?\d{2}/.test(w.val)) {
+      year = trNormAcademicYear(w.val);
+    } else if (!rawName && w.ny >= 0.80 && w.ny <= 0.86 && w.nx >= 0.18 && w.nx <= 0.55) {
+      rawName = w.val;
+    } else if (!grade && w.ny >= 0.80 && w.ny <= 0.86 && w.nx >= 0.60) {
+      const gm = /\bG(?:rade\s*)?(9(?:-?[12])?|1[0-2]|[1-8])\b/i.exec(w.val);
+      if (gm) grade = `G${gm[1].replace(/\s+/g, "")}`;
+    } else if (!sem && w.ny >= 0.72 && w.ny <= 0.79 && w.nx >= 0.60) {
+      if (/fall|s1|sem(?:ester)?\s*1/i.test(w.val)) sem = 1;
+      else if (/spring|s2|sem(?:ester)?\s*2/i.test(w.val)) sem = 2;
+    }
+  }
+  // Fallbacks across header area if coordinates shifted slightly
+  if (!year) {
+    const yw = widgets.find((w) => w.ny >= 0.75 && /20\d{2}\s*[-–/]\s*(?:20)?\d{2}/.test(w.val));
+    if (yw) year = trNormAcademicYear(yw.val);
+  }
+  if (!sem) {
+    const sw = widgets.find((w) => w.ny >= 0.70 && /(fall|spring)\s+semester/i.test(w.val));
+    if (sw) sem = /spring/i.test(sw.val) ? 2 : 1;
+  }
+  if (!grade) {
+    const gw = widgets.find((w) => w.ny >= 0.70 && /^G(?:rade\s*)?(9(?:-?[12])?|1[0-2])$/i.test(w.val));
+    if (gw) grade = `G${gw.val.replace(/^G(?:rade\s*)?/i, "").trim()}`;
+  }
+  if (!rawName) {
+    const guessed = trGuessNameFromFilename(fileName);
+    if (guessed) rawName = guessed;
+  }
+
+  // 6. Extract Subject I & Subject II Course + Score rows by aligned Y coordinates
+  const courseCols = widgets
+    .filter((w) => w.ny >= 0.22 && w.ny <= 0.74 && w.nx < 0.36 && w.val && !/nothing\s+follows/i.test(w.val))
+    .sort((a, b) => b.y - a.y);
+  const scoreCols = widgets
+    .filter((w) => w.ny >= 0.22 && w.ny <= 0.74 && w.nx >= 0.35 && w.nx <= 0.48 && w.val !== "");
+
+  const courses = [];
+  for (const cw of courseCols) {
+    // Find score widget on the same row (within 8pt vertically)
+    let best = null;
+    let bestDy = 999;
+    for (const sw of scoreCols) {
+      const dy = Math.abs(sw.y - cw.y);
+      if (dy <= 8 && dy < bestDy) {
+        best = sw;
+        bestDy = dy;
+      }
+    }
+    if (!best) continue;
+    const markNum = Number(String(best.val).replace(/%$/, "").trim());
+    if (!Number.isFinite(markNum) || markNum < 0 || markNum > 100) continue;
+    courses.push({ course: cw.val.replace(/\s+/g, " ").trim(), mark: markNum });
+  }
+
+  // 7. Extract Attendance box (right column, top to bottom: Total, Present, Auth, Unauth, Tardy)
+  const attWidgets = widgets
+    .filter((w) => w.ny >= 0.55 && w.ny <= 0.74 && w.nx >= 0.78 && /^\d+$/.test(w.val))
+    .sort((a, b) => b.y - a.y);
+  const attendance = attWidgets.length >= 4
+    ? {
+        total: Number(attWidgets[0].val),
+        present: Number(attWidgets[1].val),
+        auth: Number(attWidgets[2].val),
+        unauth: Number(attWidgets[3].val),
+        tardy: attWidgets[4] ? Number(attWidgets[4].val) : 0,
+      }
+    : null;
+
+  // Match bobae against live roster (even without Student ID)
+  const matched = trResolveStudent("", rawName);
+  const gNum = trGradeNum(grade);
+  if (!courses.length && widgets.length) {
+    warnings.push("Form fields were found, but no numeric Subject I/II scores were filled in.");
+  }
+  if (!matched) {
+    warnings.push(rawName ? `Name "${rawName}" didn't auto-match — pick the bobae from the dropdown.` : "Student name is blank in the PDF — pick the bobae from the dropdown.");
+  }
+  if (!gNum || gNum < 9 || gNum > 12) {
+    warnings.push(`Grade "${grade || "blank"}" is outside High School (G9–G12) — adjust if needed.`);
+  }
+
+  return {
+    fileName,
+    rawName,
+    sid: matched ? matched.f.Title : "",
+    fullName: matched ? matched.f.FullName : "",
+    grade: gNum >= 9 && gNum <= 12 ? `G${gNum}` : (grade || ""),
+    year: year || (matched && gNum ? trSuggestYear(matched.f.Grade, gNum) : ""),
+    sem: sem || 1,
+    courses,
+    attendance,
+    warnings,
+  };
 }
 
 function trValidateBulkRawRows(rawRows, sourceLabel) {
@@ -1400,7 +1763,8 @@ function trValidateBulkRawRows(rawRows, sourceLabel) {
     const rawS1 = String(pickCol(raw, ["s1", "sem1", "semester1", "fall"]) || "").trim();
     const rawS2 = String(pickCol(raw, ["s2", "sem2", "semester2", "spring"]) || "").trim();
 
-    if (!rawId && !rawName && !rawCourse && !rawMark && !rawS1 && !rawS2) return; // skip empty row
+    // Skip completely empty rows OR untouched preloaded Grade 12 template rows (StudentID/FullName only, no course/marks yet)
+    if (!rawCourse && !rawMark && !rawS1 && !rawS2) return;
 
     const st = trResolveStudent(rawId, rawName);
     if (!st) { errors.push(`Row ${rowNo}: student "${rawId || rawName || "(blank)"}" not found in active roster.`); return; }
@@ -1494,32 +1858,110 @@ function renderTrImport(body, main) {
   const errCnt = parsed ? parsed.errors.length : 0;
   const unrecCredit = parsed ? parsed.valid.filter((x) => x.effectiveCredit === null).length : 0;
 
+  const hsRoster = (S.students || [])
+    .filter((s) => s.f.Status !== "Withdrawn" && (trGradeNum(s.f.Grade) || 0) >= 9)
+    .sort((a, b) => (trGradeNum(b.f.Grade) - trGradeNum(a.f.Grade)) || String(a.f.FullName || "").localeCompare(String(b.f.FullName || "")));
+  const pdfDocs = TR.pdfDocs || [];
+  const pdfReadyCount = pdfDocs.filter((d) => d.sid && d.courses.length && (trGradeNum(d.grade) || 0) >= 9).length;
+  const pdfCourseTotal = pdfDocs.reduce((sum, d) => sum + d.courses.length, 0);
+
   body.innerHTML = `
     <div class="card no-print">
       <div class="tr-studio-head" style="margin-bottom:10px">
         <div>
           <h3 style="margin:0 0 2px">Bulk Import Historical Marks (G9–G11)</h3>
-          <p class="small muted" style="margin:0">Upload an Excel/CSV file or paste a multi-student table from spreadsheets. Existing rows matching Student + Grade + Semester + Course are updated safely with zero duplicates.</p>
+          <p class="small muted" style="margin:0">Drop old fillable Report Card PDFs directly (runs 100% locally in your browser — zero server load), upload an Excel/CSV file, or paste from spreadsheets.</p>
         </div>
         <div class="tr-actions-bar">
           <div class="flow-seg">
+            <button type="button" data-bmode="pdf" aria-selected="${TR.bulkMode === "pdf"}">Report Card PDFs</button>
             <button type="button" data-bmode="file" aria-selected="${TR.bulkMode === "file"}">Excel / CSV Upload</button>
             <button type="button" data-bmode="paste" aria-selected="${TR.bulkMode === "paste"}">Multi-Student Paste</button>
           </div>
-          <button type="button" class="btn" id="trDlTemplate">Download Template (.xlsx)</button>
+          <button type="button" class="btn" id="trDlTemplate">Download G12 Template (.xlsx)</button>
         </div>
       </div>
 
-      ${TR.bulkMode === "file" ? `
+      ${TR.bulkMode === "pdf" ? `
+        <div class="tr-drop" id="trPdfDrop">
+          <p style="margin:0 0 6px"><b>Drop one or more pre-2026 Report Card PDFs here</b>, or pick a folder's PDFs from your computer.</p>
+          <p class="small muted" style="margin:0 0 12px">Extracts Student Name (auto-matched to WZFS Student ID), Grade, Academic Year, Semester, every Subject I &amp; II mark, and Attendance — locally in milliseconds. Export to Excel/CSV or import straight into Transcripts.</p>
+          <input type="file" id="trPdfIn" accept=".pdf,application/pdf" multiple style="max-width:340px">
+          ${TR.pdfBusy ? `<p class="small" style="margin:8px 0 0">Reading PDFs…</p>` : ""}
+        </div>
+
+        ${pdfDocs.length ? `
+          <div style="margin-top:14px">
+            <div class="tr-actions-bar" style="justify-content:space-between;margin-bottom:10px">
+              <span class="small muted">Extracted <b>${pdfCourseTotal}</b> subject mark(s) from <b>${pdfDocs.length}</b> PDF(s) · <b>${pdfReadyCount}</b> of ${pdfDocs.length} matched &amp; ready.</span>
+              <div class="tr-actions-bar">
+                <button type="button" class="btn primary" id="trPdfToPreview" ${pdfReadyCount ? "" : "disabled"}>Load into Import Preview (${pdfReadyCount} PDF${pdfReadyCount === 1 ? "" : "s"})</button>
+                <button type="button" class="btn" id="trPdfDlXlsx" ${pdfCourseTotal ? "" : "disabled"}>Download Excel (.xlsx)</button>
+                <button type="button" class="btn" id="trPdfDlCsv" ${pdfCourseTotal ? "" : "disabled"}>Download CSV (.csv)</button>
+                <button type="button" class="btn" id="trPdfClear">Clear</button>
+              </div>
+            </div>
+            <div class="table-wrap" style="max-height:420px;overflow-y:auto">
+              <table>
+                <thead>
+                  <tr>
+                    <th>PDF File</th>
+                    <th>Matched Bobae (Student ID)</th>
+                    <th style="width:86px">Grade</th>
+                    <th style="width:110px">Year</th>
+                    <th style="width:94px">Sem</th>
+                    <th>Extracted Marks &amp; Attendance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${pdfDocs.map((d, i) => `
+                    <tr>
+                      <td class="small">
+                        <div style="font-weight:600">${esc(d.fileName)}</div>
+                        ${d.rawName ? `<div class="muted">PDF name: ${esc(d.rawName)}</div>` : `<div class="muted">Name blank in PDF</div>`}
+                        ${d.warnings.length ? `<div class="tr-status-warn" style="margin-top:3px">${esc(d.warnings[0])}</div>` : ""}
+                      </td>
+                      <td class="small">
+                        <select data-pdf-sid="${i}" style="min-width:190px">
+                          <option value="">— Select bobae —</option>
+                          ${hsRoster.map((s) => `<option value="${esc(s.f.Title)}" ${d.sid === s.f.Title ? "selected" : ""}>${esc(s.f.FullName)} (${esc(s.f.Grade)} · ${esc(s.f.Title)})</option>`).join("")}
+                        </select>
+                      </td>
+                      <td>
+                        <select data-pdf-grade="${i}" style="width:76px">
+                          ${["", "G9", "G10", "G11", "G12"].map((g) => `<option value="${g}" ${d.grade === g ? "selected" : ""}>${g || "—"}</option>`).join("")}
+                        </select>
+                      </td>
+                      <td><input data-pdf-year="${i}" value="${esc(d.year)}" placeholder="2024-25" style="width:98px"></td>
+                      <td>
+                        <select data-pdf-sem="${i}" style="width:86px">
+                          <option value="1" ${d.sem === 1 ? "selected" : ""}>Fall (S1)</option>
+                          <option value="2" ${d.sem === 2 ? "selected" : ""}>Spring (S2)</option>
+                        </select>
+                      </td>
+                      <td class="small">
+                        ${d.courses.length
+                          ? `<div><b>${d.courses.length} subjects:</b> ${d.courses.map((c) => `${esc(c.course)} <b>${c.mark}</b>`).join(" · ")}</div>`
+                          : `<span class="tr-status-warn">0 marks extracted</span>`}
+                        ${d.attendance ? `<div class="muted" style="margin-top:2px">Attendance: ${d.attendance.present}/${d.attendance.total} present · ${d.attendance.auth} auth · ${d.attendance.unauth} unauth</div>` : ""}
+                      </td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ` : ""}
+      ` : TR.bulkMode === "file" ? `
         <div class="tr-drop" id="trDrop">
           <p style="margin:0 0 8px"><b>Drop an .xlsx or .csv file here</b>, or choose from your computer.</p>
-          <p class="small muted" style="margin:0 0 12px">Supports either <code>StudentID, FullName, Grade, AcademicYear, Semester, Course, Mark, Credits</code> or wide <code>StudentID, FullName, Grade, AcademicYear, Course, S1, S2, Credits</code>.</p>
+          <p class="small muted" style="margin:0 0 12px">Supports either <code>StudentID, FullName, Grade, AcademicYear, Semester, Course, Mark, Credits</code> or wide <code>StudentID, FullName, Grade, AcademicYear, Course, S1, S2, Credits</code>. Preloaded blank G12 template rows are automatically skipped.</p>
           <input type="file" id="trFileIn" accept=".xlsx,.xls,.csv" style="max-width:300px">
           ${TR.bulkFileName ? `<p class="small" style="margin:8px 0 0">Loaded: <b>${esc(TR.bulkFileName)}</b></p>` : ""}
         </div>` : `
         <div class="tr-paste-box" style="margin-top:0">
-          <p class="small" style="margin:0 0 6px"><b>Paste rows copied from Excel</b> (include the header row, or use <code>StudentID [Tab] Grade [Tab] AcademicYear [Tab] Course [Tab] S1 [Tab] S2</code>).</p>
-          <textarea id="trBulkPasteArea" placeholder="StudentID\tFullName\tGrade\tAcademicYear\tCourse\tS1\tS2\tCredits&#10;WZ2023001\tAlex Kim\tG10\t2024-25\tIGCSE Mathematics\t89\t92\t&#10;WZ2023001\tAlex Kim\tG10\t2024-25\tArt\t91\t93\t1">${esc(TR.bulkPaste)}</textarea>
+          <p class="small" style="margin:0 0 6px"><b>Paste rows copied from Excel</b> (include the header row, or use <code>StudentID [Tab] Grade [Tab] AcademicYear [Tab] Course [Tab] S1 [Tab] S2</code> — Full Name works too if there is no Student ID).</p>
+          <textarea id="trBulkPasteArea" placeholder="StudentID\tFullName\tGrade\tAcademicYear\tCourse\tS1\tS2\tCredits&#10;WZFS270101\tAlex Kim\tG10\t2024-25\tIGCSE Mathematics\t89\t92\t&#10;WZFS270101\tAlex Kim\tG10\t2024-25\tArt\t91\t93\t1">${esc(TR.bulkPaste)}</textarea>
           <div class="tr-actions-bar" style="margin-top:8px">
             <button type="button" class="btn primary" id="trParseBulkPaste">Validate pasted rows</button>
             <button type="button" class="btn" id="trClearBulk">Clear</button>
@@ -1574,12 +2016,32 @@ function renderTrImport(body, main) {
   $("#trDlTemplate", body).onclick = async () => {
     try {
       await loadXlsx();
+      const g12List = (S.students || [])
+        .filter((s) => s.f.Status !== "Withdrawn" && trGradeNum(s.f.Grade) === 12)
+        .sort((a, b) => String(a.f.FullName || "").localeCompare(String(b.f.FullName || "")));
       const wb = XLSX.utils.book_new();
-      const sheet1 = XLSX.utils.aoa_to_sheet([
+      const pastRows = [
         ["StudentID", "FullName", "Grade", "AcademicYear", "Course", "S1", "S2", "Credits"],
-      ]);
-      sheet1["!cols"] = [{ wch: 14 }, { wch: 24 }, { wch: 8 }, { wch: 14 }, { wch: 26 }, { wch: 8 }, { wch: 8 }, { wch: 10 }];
+        ...g12List.map((s) => [s.f.Title || "", s.f.FullName || "", "", "", "", "", "", ""]),
+      ];
+      const sheet1 = XLSX.utils.aoa_to_sheet(pastRows);
+      sheet1["!cols"] = [{ wch: 15 }, { wch: 24 }, { wch: 8 }, { wch: 14 }, { wch: 28 }, { wch: 8 }, { wch: 8 }, { wch: 10 }];
       XLSX.utils.book_append_sheet(wb, sheet1, "PastMarks");
+
+      if (g12List.length) {
+        const rosterRows = g12List.map((s) => ({
+          StudentID: s.f.Title || "",
+          FullName: s.f.FullName || "",
+          CalledName: s.f.CalledName || "",
+          DOB: s.f.DOB || "",
+          G9_Year: trSuggestYear("G12", 9),
+          G10_Year: trSuggestYear("G12", 10),
+          G11_Year: trSuggestYear("G12", 11),
+        }));
+        const wsRoster = XLSX.utils.json_to_sheet(rosterRows);
+        wsRoster["!cols"] = [{ wch: 15 }, { wch: 24 }, { wch: 16 }, { wch: 13 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
+        XLSX.utils.book_append_sheet(wb, wsRoster, "G12 Roster");
+      }
 
       const refRows = [
         { Subject_Category: "A Level subjects", Default_Credit: 2, Notes: "e.g. A Level Physics, A2 Mathematics" },
@@ -1596,13 +2058,152 @@ function renderTrImport(body, main) {
       ];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(refRows), "Credit Criteria");
       download(wb, "WZFS_Transcript_History_Template.xlsx");
-      flash("ok", "Template downloaded.");
+      flash("ok", g12List.length ? `Template downloaded with ${g12List.length} Grade 12 bobaes preloaded.` : "Template downloaded.");
     } catch (e) {
       flash("error", e.message || "Couldn't generate template.");
     }
   };
 
-  if (TR.bulkMode === "file") {
+  if (TR.bulkMode === "pdf") {
+    const handlePdfs = async (fileList) => {
+      const files = [...(fileList || [])].filter((f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
+      if (!files.length) return;
+      TR.pdfBusy = true;
+      renderTrImport(body, main);
+      try {
+        const extracted = [];
+        for (const f of files) {
+          const buf = await f.arrayBuffer();
+          extracted.push(await trExtractReportCardPdf(buf, f.name));
+        }
+        TR.pdfDocs = [...(TR.pdfDocs || []), ...extracted];
+        TR.pdfBusy = false;
+        const totalMarks = extracted.reduce((s, d) => s + d.courses.length, 0);
+        flash("ok", `Extracted ${totalMarks} mark(s) from ${extracted.length} report card PDF(s).`);
+        renderTrImport(body, main);
+      } catch (e) {
+        TR.pdfBusy = false;
+        flash("error", e.message || "Could not read PDF file(s).");
+        renderTrImport(body, main);
+      }
+    };
+    const pIn = $("#trPdfIn", body);
+    const pDrop = $("#trPdfDrop", body);
+    pIn.onchange = (e) => handlePdfs(e.target.files);
+    pDrop.ondragover = (e) => { e.preventDefault(); pDrop.classList.add("over"); };
+    pDrop.ondragleave = () => pDrop.classList.remove("over");
+    pDrop.ondrop = (e) => { e.preventDefault(); pDrop.classList.remove("over"); handlePdfs(e.dataTransfer.files); };
+
+    $$("[data-pdf-sid]", body).forEach((sel) => {
+      sel.onchange = () => {
+        const d = TR.pdfDocs[Number(sel.dataset.pdfSid)];
+        if (!d) return;
+        d.sid = sel.value;
+        const st = S.students.find((s) => s.f.Title === sel.value);
+        d.fullName = st ? st.f.FullName : "";
+        if (st && d.grade && !d.year) d.year = trSuggestYear(st.f.Grade, trGradeNum(d.grade));
+        d.warnings = d.warnings.filter((w) => !w.includes("dropdown"));
+        renderTrImport(body, main);
+      };
+    });
+    $$("[data-pdf-grade]", body).forEach((sel) => {
+      sel.onchange = () => {
+        const d = TR.pdfDocs[Number(sel.dataset.pdfGrade)];
+        if (!d) return;
+        d.grade = sel.value;
+        const st = d.sid ? S.students.find((s) => s.f.Title === d.sid) : null;
+        if (st && d.grade && !d.year) d.year = trSuggestYear(st.f.Grade, trGradeNum(d.grade));
+        renderTrImport(body, main);
+      };
+    });
+    $$("[data-pdf-year]", body).forEach((inp) => {
+      inp.onchange = () => {
+        const d = TR.pdfDocs[Number(inp.dataset.pdfYear)];
+        if (d) d.year = trNormAcademicYear(inp.value);
+      };
+    });
+    $$("[data-pdf-sem]", body).forEach((sel) => {
+      sel.onchange = () => {
+        const d = TR.pdfDocs[Number(sel.dataset.pdfSem)];
+        if (d) d.sem = Number(sel.value) === 2 ? 2 : 1;
+      };
+    });
+
+    const pdfToFlatRows = (includeAutoCredits) => {
+      const T0 = trSettings();
+      const rows = [];
+      for (const d of TR.pdfDocs || []) {
+        for (const c of d.courses) {
+          const autoCr = includeAutoCredits ? trAutoCredit(c.course, T0) : null;
+          rows.push({
+            StudentID: d.sid || "",
+            FullName: d.fullName || d.rawName || "",
+            Grade: d.grade || "",
+            AcademicYear: d.year || "",
+            Semester: d.sem === 2 ? "Spring" : "Fall",
+            Course: c.course,
+            Mark: c.mark,
+            Credits: autoCr !== null ? autoCr : "",
+          });
+        }
+      }
+      return rows;
+    };
+
+    const btnPrev = $("#trPdfToPreview", body);
+    if (btnPrev) btnPrev.onclick = () => {
+      const raw = pdfToFlatRows(false).filter((r) => r.StudentID || r.FullName);
+      TR.bulkParsed = trValidateBulkRawRows(raw, "Report Card PDF");
+      renderTrImport(body, main);
+    };
+    const btnXlsx = $("#trPdfDlXlsx", body);
+    if (btnXlsx) btnXlsx.onclick = async () => {
+      try {
+        await loadXlsx();
+        const rows = pdfToFlatRows(true);
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.json_to_sheet(rows);
+        ws["!cols"] = [{ wch: 15 }, { wch: 24 }, { wch: 8 }, { wch: 12 }, { wch: 10 }, { wch: 30 }, { wch: 8 }, { wch: 9 }];
+        XLSX.utils.book_append_sheet(wb, ws, "PastMarks");
+        const attRows = (TR.pdfDocs || []).filter((d) => d.attendance).map((d) => ({
+          StudentID: d.sid || "",
+          FullName: d.fullName || d.rawName || "",
+          Grade: d.grade || "",
+          AcademicYear: d.year || "",
+          Semester: d.sem === 2 ? "Spring" : "Fall",
+          TotalDays: d.attendance.total,
+          DaysPresent: d.attendance.present,
+          AuthorizedAbsences: d.attendance.auth,
+          UnauthorizedAbsences: d.attendance.unauth,
+          DaysTardy: d.attendance.tardy,
+        }));
+        if (attRows.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(attRows), "Attendance");
+        download(wb, `WZFS_Extracted_Report_Cards_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        flash("ok", `Downloaded Excel with ${rows.length} extracted mark(s).`);
+      } catch (e) {
+        flash("error", e.message || "Couldn't export Excel.");
+      }
+    };
+    const btnCsv = $("#trPdfDlCsv", body);
+    if (btnCsv) btnCsv.onclick = () => {
+      const rows = pdfToFlatRows(true);
+      const hdr = ["StudentID", "FullName", "Grade", "AcademicYear", "Semester", "Course", "Mark", "Credits"];
+      const csvEsc = (v) => {
+        const s = String(v ?? "");
+        return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const csv = "\uFEFF" + [hdr.join(","), ...rows.map((r) => hdr.map((k) => csvEsc(r[k])).join(","))].join("\r\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `WZFS_Extracted_Report_Cards_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      flash("ok", `Downloaded CSV with ${rows.length} extracted mark(s).`);
+    };
+    const btnClr = $("#trPdfClear", body);
+    if (btnClr) btnClr.onclick = () => { TR.pdfDocs = []; TR.bulkParsed = null; renderTrImport(body, main); };
+  } else if (TR.bulkMode === "file") {
     const handleFile = async (file) => {
       if (!file) return;
       try {

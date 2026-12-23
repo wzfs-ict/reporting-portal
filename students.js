@@ -398,12 +398,114 @@ async function saLoadRecentChanges() {
   return SA.recentRows;
 }
 
+function saEnsureStyles() {
+  if (typeof document === "undefined" || document.getElementById("saRuntimeStyles")) return;
+  const st = document.createElement("style");
+  st.id = "saRuntimeStyles";
+  st.textContent = `
+    .sa-wrap { display: flex; flex-direction: column; gap: 14px; }
+    .sa-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+    .sa-subtabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .sa-subtab { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 7px; padding: 7px 14px; font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+    .sa-subtab:hover { border-color: var(--accent); background: var(--surface-2); }
+    .sa-subtab.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+    .sa-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .sa-kpi { text-align: left; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 10px; padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; font: inherit; }
+    .sa-kpi:hover { border-color: var(--accent); }
+    .sa-kpi.active { border-color: var(--accent); background: var(--accent-soft); }
+    .sa-kpi-num { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .sa-kpi-num.warn-txt { color: var(--warn); }
+    .sa-kpi-lbl { font-size: 12.5px; color: var(--muted); }
+    .sa-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .sa-toolbar input[type="search"] { width: auto; flex: 1 1 220px; min-width: 200px; }
+    .sa-toolbar select { width: auto; flex: 0 0 auto; min-width: 128px; }
+    .sa-inline-ctl select, .sa-inline-ctl input:not([type="checkbox"]) { width: auto; }
+    .sa-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    .sa-table th, .sa-table td { padding: 9px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+    .sa-table th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--surface-2); }
+    .sa-table.sa-compact th, .sa-table.sa-compact td { padding: 6px 10px; font-size: 13px; }
+    .sa-row-active { background: var(--accent-soft); }
+    .sa-row-muted { opacity: 0.7; }
+    .sa-id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; background: var(--surface-2); padding: 2px 6px; border-radius: 5px; }
+    .sa-editor { border-color: var(--accent); }
+    .sa-edit-grid { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 20px; align-items: start; }
+    .sa-photo-col { display: flex; flex-direction: column; align-items: center; }
+    .sa-photo-box { width: 136px; height: 170px; border-radius: 10px; border: 1px solid var(--border); overflow: hidden; background: var(--surface-2); display: flex; align-items: center; justify-content: center; }
+    .sa-photo-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sa-photo-empty { font-size: 46px; font-weight: 700; color: var(--muted); }
+    .sa-photo-thumb-sm { width: 64px; height: 80px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 11px; flex-shrink: 0; }
+    .sa-photo-thumb-sm img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sa-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .sa-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+    .sa-field > span { font-weight: 600; color: var(--text); }
+    .sa-readonly { opacity: 0.8; background: var(--surface-2) !important; cursor: not-allowed; }
+    .sa-form-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 6px; border-top: 1px solid var(--border); margin-top: 4px; }
+    .sa-id-preview { padding: 10px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); text-align: right; min-width: 220px; }
+    .sa-id-big { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 20px; font-weight: 700; color: var(--accent); letter-spacing: 0.03em; margin: 2px 0; }
+    .sa-promo-stats { display: flex; flex-wrap: wrap; gap: 12px; }
+    .sa-promo-stat { padding: 9px 14px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); display: flex; align-items: baseline; gap: 8px; }
+    .sa-promo-stat b { font-size: 19px; font-variant-numeric: tabular-nums; }
+    .sa-promo-stat span { font-size: 12.5px; color: var(--muted); }
+    .sa-legend-dot { display: inline-block; width: 14px; height: 14px; border-radius: 3px; background: #92d050; border: 1px solid #6ba232; }
+    .sa-master-sheet { background: #ffffff; color: #111111; border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .sa-master-banner { background: #fff9c4; border: 1.5px solid #222; border-bottom: 0; text-align: center; font-size: 16px; font-weight: 700; padding: 7px 10px; color: #111; }
+    .sa-master-tbl { width: 100%; border-collapse: collapse; font-size: 10.5px; color: #111; background: #fff; table-layout: fixed; }
+    .sa-master-tbl th, .sa-master-tbl td { border: 1px solid #333; padding: 3px 3px; text-align: center; vertical-align: middle; line-height: 1.2; word-wrap: break-word; }
+    .sa-m-ver { width: 52px; font-size: 9.5px; background: #f8f9fa; }
+    .sa-m-div { background: #f3f4f6; font-weight: 700; font-size: 11.5px; }
+    .sa-m-grade { background: #f9fafb; font-weight: 700; font-size: 10.5px; }
+    .sa-m-counts th { background: #ffffff; font-weight: 600; font-size: 10.5px; }
+    .sa-m-num { font-weight: 700; background: #fafafa; font-size: 10px; }
+    .sa-m-cell { height: 28px; }
+    .sa-m-cell.sa-m-new { background: #a8e063; }
+    .sa-m-name { font-weight: 600; font-size: 10px; }
+    .sa-m-called { font-size: 9.5px; color: #333; }
+    .sa-pic-book { display: flex; flex-direction: column; gap: 18px; align-items: center; }
+    .sa-pic-page { width: 210mm; max-width: 100%; background: #ffffff; color: #111111; border: 1px solid var(--border); border-radius: 8px; padding: 12mm 11mm 10mm; box-sizing: border-box; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.14); }
+    .sa-pic-top { display: flex; justify-content: space-between; font-size: 11px; line-height: 1.35; margin-bottom: 8px; }
+    .sa-pic-heading { text-align: center; margin: 4px 0 8px; }
+    .sa-pic-heading h2 { margin: 0; font-size: 20px; font-weight: 600; color: #111; }
+    .sa-pic-co { font-size: 13px; color: #222; margin-top: 2px; }
+    .sa-pic-meta { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; }
+    .sa-pic-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-top: 1px solid #222; border-left: 1px solid #222; }
+    .sa-pic-cell { border-right: 1px solid #222; border-bottom: 1px solid #222; display: flex; flex-direction: column; min-height: 148px; }
+    .sa-pic-imgwrap { height: 102px; border-bottom: 1px solid #222; background: #f3f4f6; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .sa-pic-imgwrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sa-pic-placeholder { font-size: 28px; font-weight: 700; color: #888; }
+    .sa-pic-info { padding: 4px 3px; text-align: center; font-size: 9px; line-height: 1.25; }
+    .sa-pic-called { font-weight: 700; font-size: 10px; }
+    .sa-pic-full { font-weight: 600; font-size: 8.5px; letter-spacing: 0.01em; }
+    .sa-pic-dob { font-size: 8.5px; color: #333; }
+    .sa-pic-trans { font-size: 8.5px; font-weight: 600; color: #111; }
+    .sa-pic-sid { font-size: 7.5px; color: #555; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .sa-pic-end { align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: #333; text-align: center; }
+    .sa-pic-foot { text-align: right; font-size: 10px; color: #555; margin-top: 8px; }
+    .sa-btn-danger { border-color: var(--bad) !important; color: var(--bad) !important; }
+    .sa-btn-danger-solid { background: var(--bad) !important; border-color: var(--bad) !important; color: #fff !important; }
+    @media (max-width: 820px) { .sa-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sa-edit-grid, .sa-form-grid { grid-template-columns: 1fr; } }
+    @media print {
+      body.sa-printing-master, body.sa-printing-pics { background: #fff !important; color: #111 !important; }
+      body.sa-printing-master main, body.sa-printing-pics main { max-width: none !important; padding: 0 !important; margin: 0 !important; }
+      body.sa-printing-master .sa-master-sheet { border: 0; border-radius: 0; padding: 0; }
+      body.sa-printing-master .sa-master-tbl { font-size: 8.5px; }
+      body.sa-printing-master .sa-m-cell { height: auto; padding: 2px; }
+      body.sa-printing-master .sa-m-cell.sa-m-new { background: #a8e063 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body.sa-printing-master .sa-master-banner { background: #fff9c4 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      body.sa-printing-pics .sa-pic-book { gap: 0; }
+      body.sa-printing-pics .sa-pic-page { width: 100%; border: 0; border-radius: 0; box-shadow: none; padding: 6mm 6mm 4mm; break-after: page; page-break-after: always; }
+      body.sa-printing-pics .sa-pic-page:last-child { break-after: auto; page-break-after: auto; }
+    }
+  `;
+  document.head.appendChild(st);
+}
+
 // ── Main entry point called by app.js ───────────────────────────
 function viewStudentAdmin(main) {
   if (!canStudentAdmin()) {
     main.innerHTML = `<p class="muted">Not available.</p>`;
     return;
   }
+  saEnsureStyles();
   if (SA.masterHighlight === null) SA.masterHighlight = saCurrentTermJoined();
 
   const tabs = [
@@ -617,14 +719,17 @@ function saRenderDirectory(body, rootMain) {
     </section>
   `;
 
-  // Bind KPI quick-filters
+  // Bind KPI quick-filters (reset conflicting filters so row count always matches the clicked KPI card)
   $$("[data-kpi]", body).forEach((btn) => {
     btn.onclick = () => {
       const k = btn.dataset.kpi;
-      if (k === "active") { SA.status = "Active"; SA.missingPhoto = false; SA.program = "ALL"; SA.transport = "ALL"; }
-      if (k === "missing") { SA.status = "Active"; SA.missingPhoto = !SA.missingPhoto; }
+      SA.grade = "ALL";
+      SA.transport = "ALL";
+      SA.q = "";
+      if (k === "active") { SA.status = "Active"; SA.missingPhoto = false; SA.program = "ALL"; }
+      if (k === "missing") { SA.status = "Active"; SA.program = "ALL"; SA.missingPhoto = !SA.missingPhoto; }
       if (k === "zsa") { SA.status = "Active"; SA.missingPhoto = false; SA.program = SA.program === "ZSA" ? "ALL" : "ZSA"; }
-      if (k === "withdrawn") { SA.status = SA.status === "Withdrawn" ? "Active" : "Withdrawn"; SA.missingPhoto = false; }
+      if (k === "withdrawn") { SA.status = SA.status === "Withdrawn" ? "Active" : "Withdrawn"; SA.program = "ALL"; SA.missingPhoto = false; }
       saRenderDirectory(body, rootMain);
     };
   });
@@ -1292,7 +1397,7 @@ function saRenderMasterList(body) {
   const joinedTerms = [...new Set([currentTerm, ...active.map((s) => String(s.f.Joined || "").trim()).filter(Boolean)])];
 
   body.innerHTML = `
-    <div class="card no-print" style="margin-bottom:14px">
+    <div class="card sa-inline-ctl no-print" style="margin-bottom:14px">
       <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap">
           <label class="row" style="gap:6px;font-size:13px">
@@ -1413,7 +1518,7 @@ function saRenderPictureList(body) {
   const updatedDate = saFormatDateNice(new Date());
 
   body.innerHTML = `
-    <div class="card no-print" style="margin-bottom:14px">
+    <div class="card sa-inline-ctl no-print" style="margin-bottom:14px">
       <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap">
           <label class="row" style="gap:6px;font-size:13px">
@@ -1559,7 +1664,7 @@ function saRenderPromote(body, rootMain) {
         <div class="sa-promo-stat"><b>${cntStay}</b><span>Staying / skipped</span></div>
       </div>
 
-      <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px">
+      <div class="row sa-inline-ctl" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px">
         <div class="row" style="gap:8px;align-items:center">
           <span class="muted" style="font-size:13px">Filter current grade:</span>
           <select id="saPromoFilter">
