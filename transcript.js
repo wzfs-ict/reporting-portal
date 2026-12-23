@@ -30,17 +30,18 @@ const TR = {
   editKey: "",            // `${studentId}|${editGrade}`
   pasteOpen: false,
   pasteText: "",
-  bulkMode: "file",       // "file" | "paste" | "pdf"
+  bulkMode: "pdf",        // "pdf" | "file" | "paste"
   bulkFileName: "",
   bulkPaste: "",
   bulkParsed: null,       // { valid: [], errors: [] }
   bulkBusy: false,
+  tplGrade: "G12",        // "G12" | "G11" | "G10" | "ALL"
   pdfDocs: [],            // extracted old Report Card PDFs ready for review / export / import
   pdfBusy: false,
   dateIssued: "",
   pendingOv: new Map(),   // sid -> { "grade|course": credit } unsaved override previews
   resetArmed: false,
-  guideTopic: "missing_year",
+  guideTopic: "pdf_upload",
 };
 
 // ── Effective settings & Ryan's Credit Engine ────────────────
@@ -165,6 +166,17 @@ function trSerializeInfoPayload(att, overrides, cbBasis, cbNote) {
         clean[k] = Number(row[k]);
       }
     }
+    for (const sk of ["s1", "s2"]) {
+      if (row[sk] && typeof row[sk] === "object") {
+        const sub = {};
+        for (const k of ["p", "a", "x"]) {
+          if (row[sk][k] !== "" && row[sk][k] !== null && row[sk][k] !== undefined && Number.isFinite(Number(row[sk][k]))) {
+            sub[k] = Number(row[sk][k]);
+          }
+        }
+        if (Object.keys(sub).length) clean[sk] = sub;
+      }
+    }
     if (Object.keys(clean).length) out[n] = clean;
   }
   const cleanOv = {};
@@ -176,6 +188,25 @@ function trSerializeInfoPayload(att, overrides, cbBasis, cbNote) {
   if (cbBasis && ["school", "cambridge", "custom", "none"].includes(cbBasis)) out._cbBasis = cbBasis;
   if (cbBasis === "custom" && String(cbNote || "").trim()) out._cbNote = String(cbNote).trim();
   return JSON.stringify(out);
+}
+
+function trMergePdfAttendance(attMap, gNum, sem, pdfAtt) {
+  if (!gNum || gNum < 9 || gNum > 12 || !pdfAtt) return attMap || {};
+  const next = { ...(attMap || {}) };
+  const prev = next[gNum] && typeof next[gNum] === "object" ? { ...next[gNum] } : {};
+  const semKey = sem === 2 ? "s2" : "s1";
+  prev[semKey] = {
+    p: Number(pdfAtt.present) || 0,
+    a: Number(pdfAtt.auth) || 0,
+    x: Number(pdfAtt.unauth) || 0,
+  };
+  const s1 = prev.s1 && typeof prev.s1 === "object" ? prev.s1 : null;
+  const s2 = prev.s2 && typeof prev.s2 === "object" ? prev.s2 : null;
+  prev.p = (s1 ? Number(s1.p) || 0 : 0) + (s2 ? Number(s2.p) || 0 : 0);
+  prev.a = (s1 ? Number(s1.a) || 0 : 0) + (s2 ? Number(s2.a) || 0 : 0);
+  prev.x = (s1 ? Number(s1.x) || 0 : 0) + (s2 ? Number(s2.x) || 0 : 0);
+  next[gNum] = prev;
+  return next;
 }
 
 function trOverrideKey(g, course) {
@@ -550,7 +581,7 @@ function renderTrReadiness(body, main) {
           </select>
         </label>
         <div style="margin-left:auto" class="tr-actions-bar">
-          <button type="button" class="btn" id="trRdGoImport">Bulk Import Excel</button>
+          <button type="button" class="btn" id="trRdGoImport">Bulk Import PDFs / Excel</button>
           <button type="button" class="btn primary" id="trRdExport" ${summaries.length ? "" : "disabled"}>Export ${esc(g)} (.xlsx)</button>
         </div>
       </div>
@@ -1620,8 +1651,9 @@ async function trExtractReportCardPdf(arrayBuffer, fileName) {
   }
 
   const warnings = [];
-  if (!widgets.length) {
-    warnings.push("No fillable form fields found — this PDF may be scanned or flattened.");
+  const flattened = !widgets.length;
+  if (flattened) {
+    warnings.push("Flattened or scanned PDF — copy its marks and paste them into the student's section.");
   }
 
   // 5. Extract Header fields (School Year, Student Name, Grade, Semester)
@@ -1724,6 +1756,7 @@ async function trExtractReportCardPdf(arrayBuffer, fileName) {
     sem: sem || 1,
     courses,
     attendance,
+    flattened,
     warnings,
   };
 }
@@ -1869,24 +1902,35 @@ function renderTrImport(body, main) {
     <div class="card no-print">
       <div class="tr-studio-head" style="margin-bottom:10px">
         <div>
-          <h3 style="margin:0 0 2px">Bulk Import Historical Marks (G9–G11)</h3>
-          <p class="small muted" style="margin:0">Drop old fillable Report Card PDFs directly (runs 100% locally in your browser — zero server load), upload an Excel/CSV file, or paste from spreadsheets.</p>
+          <h3 style="margin:0 0 2px">Bulk Import Past Marks (G9–G11)</h3>
+          <p class="small muted" style="margin:0">Upload Report Card PDFs (files or a whole folder), upload an Excel/CSV sheet, or paste from Excel.</p>
         </div>
         <div class="tr-actions-bar">
           <div class="flow-seg">
             <button type="button" data-bmode="pdf" aria-selected="${TR.bulkMode === "pdf"}">Report Card PDFs</button>
-            <button type="button" data-bmode="file" aria-selected="${TR.bulkMode === "file"}">Excel / CSV Upload</button>
-            <button type="button" data-bmode="paste" aria-selected="${TR.bulkMode === "paste"}">Multi-Student Paste</button>
+            <button type="button" data-bmode="file" aria-selected="${TR.bulkMode === "file"}">Excel / CSV</button>
+            <button type="button" data-bmode="paste" aria-selected="${TR.bulkMode === "paste"}">Paste</button>
           </div>
-          <button type="button" class="btn" id="trDlTemplate">Download G12 Template (.xlsx)</button>
+          <select id="trTplGrade" style="width:auto;min-width:86px" title="Grade to preload in Excel template">
+            <option value="G12" ${TR.tplGrade === "G12" ? "selected" : ""}>G12</option>
+            <option value="G11" ${TR.tplGrade === "G11" ? "selected" : ""}>G11</option>
+            <option value="G10" ${TR.tplGrade === "G10" ? "selected" : ""}>G10</option>
+            <option value="ALL" ${TR.tplGrade === "ALL" ? "selected" : ""}>All HS</option>
+          </select>
+          <button type="button" class="btn" id="trDlTemplate">Download Template (.xlsx)</button>
         </div>
       </div>
 
       ${TR.bulkMode === "pdf" ? `
         <div class="tr-drop" id="trPdfDrop">
-          <p style="margin:0 0 6px"><b>Drop one or more pre-2026 Report Card PDFs here</b>, or pick a folder's PDFs from your computer.</p>
-          <p class="small muted" style="margin:0 0 12px">Extracts Student Name (auto-matched to WZFS Student ID), Grade, Academic Year, Semester, every Subject I &amp; II mark, and Attendance — locally in milliseconds. Export to Excel/CSV or import straight into Transcripts.</p>
-          <input type="file" id="trPdfIn" accept=".pdf,application/pdf" multiple style="max-width:340px">
+          <p style="margin:0 0 6px"><b>Drop pre-2026 Report Card PDFs here</b>, or choose files / a whole folder.</p>
+          <p class="small muted" style="margin:0 0 12px">Reads student name, grade, year, semester, marks, and attendance locally in your browser — then maps to WZFS Student IDs.</p>
+          <div class="tr-actions-bar" style="justify-content:center">
+            <button type="button" class="btn primary" id="trPdfPickBtn">Choose PDF Files</button>
+            <button type="button" class="btn" id="trPdfDirBtn">Select Folder of PDFs</button>
+          </div>
+          <input type="file" id="trPdfIn" accept=".pdf,application/pdf" multiple hidden>
+          <input type="file" id="trPdfDirIn" webkitdirectory directory multiple hidden>
           ${TR.pdfBusy ? `<p class="small" style="margin:8px 0 0">Reading PDFs…</p>` : ""}
         </div>
 
@@ -1942,8 +1986,13 @@ function renderTrImport(body, main) {
                       <td class="small">
                         ${d.courses.length
                           ? `<div><b>${d.courses.length} subjects:</b> ${d.courses.map((c) => `${esc(c.course)} <b>${c.mark}</b>`).join(" · ")}</div>`
-                          : `<span class="tr-status-warn">0 marks extracted</span>`}
-                        ${d.attendance ? `<div class="muted" style="margin-top:2px">Attendance: ${d.attendance.present}/${d.attendance.total} present · ${d.attendance.auth} auth · ${d.attendance.unauth} unauth</div>` : ""}
+                          : `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">
+                              <span class="tr-status-warn">${d.flattened ? "Flattened / scanned PDF" : "0 marks extracted"}</span>
+                              <button type="button" class="btn" style="padding:3px 9px;font-size:12px" data-pdf-paste="${i}">
+                                ${d.sid ? `Copy &amp; Paste into ${esc(d.fullName || d.sid)} (${esc(d.grade || "G9")}) →` : "Copy &amp; Paste manually →"}
+                              </button>
+                            </div>`}
+                        ${d.attendance ? `<div class="muted" style="margin-top:2px">Attendance: ${d.attendance.present}/${d.attendance.total} present · ${d.attendance.auth} auth · ${d.attendance.unauth} absent (auto-saved on import)</div>` : ""}
                       </td>
                     </tr>
                   `).join("")}
@@ -1980,11 +2029,12 @@ function renderTrImport(body, main) {
         </div>
 
         ${errorsListHtml(parsed.errors)}
+        ${parsed.attendanceUpdates && parsed.attendanceUpdates.length ? notice("info", `Includes attendance from <b>${parsed.attendanceUpdates.length}</b> report card PDF(s) — Present, Authorized, and Absent days will auto-save into <b>Transcript Info</b> (Fall + Spring summed automatically).`) : ""}
         ${unrecCredit ? notice("warn", `${unrecCredit} row(s) have a course name not in Ryan's Credit Criteria and no explicit Credits column. You can still import them now and add a custom credit rule in Settings or override per student.`) : ""}
 
-        ${parsed.valid.length ? `
+        ${parsed.valid.length || (parsed.attendanceUpdates && parsed.attendanceUpdates.length) ? `
           <div class="tr-actions-bar" style="margin:12px 0">
-            <button type="button" class="btn primary" id="trCommitImport" ${TR.bulkBusy || !S.lists[L.history] ? "disabled" : ""}>Import ${parsed.valid.length} row(s) to SharePoint</button>
+            <button type="button" class="btn primary" id="trCommitImport" ${TR.bulkBusy || !S.lists[L.history] ? "disabled" : ""}>Import ${parsed.valid.length} mark row(s)${parsed.attendanceUpdates?.length ? ` + ${parsed.attendanceUpdates.length} attendance` : ""} to SharePoint</button>
             <button type="button" class="btn" id="trDiscardImport" ${TR.bulkBusy ? "disabled" : ""}>Discard preview</button>
             <span id="trImpStat" class="small muted"></span>
           </div>
@@ -2013,34 +2063,47 @@ function renderTrImport(body, main) {
     b.onclick = () => { TR.bulkMode = b.dataset.bmode; renderTrImport(body, main); };
   });
 
+  const tplSel = $("#trTplGrade", body);
+  if (tplSel) tplSel.onchange = (e) => { TR.tplGrade = e.target.value; };
+
   $("#trDlTemplate", body).onclick = async () => {
     try {
       await loadXlsx();
-      const g12List = (S.students || [])
-        .filter((s) => s.f.Status !== "Withdrawn" && trGradeNum(s.f.Grade) === 12)
-        .sort((a, b) => String(a.f.FullName || "").localeCompare(String(b.f.FullName || "")));
+      const targetG = TR.tplGrade || "G12";
+      const wantNum = targetG === "ALL" ? null : trGradeNum(targetG);
+      const rosterList = (S.students || [])
+        .filter((s) => {
+          if (s.f.Status === "Withdrawn") return false;
+          const gn = trGradeNum(s.f.Grade) || 0;
+          return wantNum ? gn === wantNum : gn >= 9 && gn <= 12;
+        })
+        .sort((a, b) => (trGradeNum(b.f.Grade) - trGradeNum(a.f.Grade)) || String(a.f.FullName || "").localeCompare(String(b.f.FullName || "")));
       const wb = XLSX.utils.book_new();
       const pastRows = [
         ["StudentID", "FullName", "Grade", "AcademicYear", "Course", "S1", "S2", "Credits"],
-        ...g12List.map((s) => [s.f.Title || "", s.f.FullName || "", "", "", "", "", "", ""]),
+        ...rosterList.map((s) => [s.f.Title || "", s.f.FullName || "", "", "", "", "", "", ""]),
       ];
       const sheet1 = XLSX.utils.aoa_to_sheet(pastRows);
       sheet1["!cols"] = [{ wch: 15 }, { wch: 24 }, { wch: 8 }, { wch: 14 }, { wch: 28 }, { wch: 8 }, { wch: 8 }, { wch: 10 }];
       XLSX.utils.book_append_sheet(wb, sheet1, "PastMarks");
 
-      if (g12List.length) {
-        const rosterRows = g12List.map((s) => ({
-          StudentID: s.f.Title || "",
-          FullName: s.f.FullName || "",
-          CalledName: s.f.CalledName || "",
-          DOB: s.f.DOB || "",
-          G9_Year: trSuggestYear("G12", 9),
-          G10_Year: trSuggestYear("G12", 10),
-          G11_Year: trSuggestYear("G12", 11),
-        }));
+      if (rosterList.length) {
+        const rosterRows = rosterList.map((s) => {
+          const curG = s.f.Grade || "G12";
+          return {
+            StudentID: s.f.Title || "",
+            FullName: s.f.FullName || "",
+            CurrentGrade: curG,
+            CalledName: s.f.CalledName || "",
+            DOB: s.f.DOB || "",
+            G9_Year: trSuggestYear(curG, 9),
+            G10_Year: trSuggestYear(curG, 10),
+            G11_Year: trSuggestYear(curG, 11),
+          };
+        });
         const wsRoster = XLSX.utils.json_to_sheet(rosterRows);
-        wsRoster["!cols"] = [{ wch: 15 }, { wch: 24 }, { wch: 16 }, { wch: 13 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
-        XLSX.utils.book_append_sheet(wb, wsRoster, "G12 Roster");
+        wsRoster["!cols"] = [{ wch: 15 }, { wch: 24 }, { wch: 12 }, { wch: 16 }, { wch: 13 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
+        XLSX.utils.book_append_sheet(wb, wsRoster, `${targetG === "ALL" ? "HS" : targetG} Roster`);
       }
 
       const refRows = [
@@ -2057,8 +2120,9 @@ function renderTrImport(body, main) {
         { Subject_Category: "Art and Music", Default_Credit: 0.25, Notes: "Leave Credits blank for 0.25, or enter 1 if major subject" },
       ];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(refRows), "Credit Criteria");
-      download(wb, "WZFS_Transcript_History_Template.xlsx");
-      flash("ok", g12List.length ? `Template downloaded with ${g12List.length} Grade 12 bobaes preloaded.` : "Template downloaded.");
+      const tag = targetG === "ALL" ? "HS" : targetG;
+      download(wb, `WZFS_Transcript_Template_${tag}.xlsx`);
+      flash("ok", rosterList.length ? `Downloaded ${tag} template with ${rosterList.length} bobaes preloaded.` : "Template downloaded.");
     } catch (e) {
       flash("error", e.message || "Couldn't generate template.");
     }
@@ -2067,7 +2131,7 @@ function renderTrImport(body, main) {
   if (TR.bulkMode === "pdf") {
     const handlePdfs = async (fileList) => {
       const files = [...(fileList || [])].filter((f) => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
-      if (!files.length) return;
+      if (!files.length) return flash("warn", "No PDF files found in that selection.");
       TR.pdfBusy = true;
       renderTrImport(body, main);
       try {
@@ -2088,8 +2152,12 @@ function renderTrImport(body, main) {
       }
     };
     const pIn = $("#trPdfIn", body);
+    const pDirIn = $("#trPdfDirIn", body);
     const pDrop = $("#trPdfDrop", body);
-    pIn.onchange = (e) => handlePdfs(e.target.files);
+    $("#trPdfPickBtn", body).onclick = () => pIn.click();
+    $("#trPdfDirBtn", body).onclick = () => pDirIn.click();
+    pIn.onchange = (e) => { handlePdfs(e.target.files); e.target.value = ""; };
+    pDirIn.onchange = (e) => { handlePdfs(e.target.files); e.target.value = ""; };
     pDrop.ondragover = (e) => { e.preventDefault(); pDrop.classList.add("over"); };
     pDrop.ondragleave = () => pDrop.classList.remove("over");
     pDrop.ondrop = (e) => { e.preventDefault(); pDrop.classList.remove("over"); handlePdfs(e.dataTransfer.files); };
@@ -2150,10 +2218,49 @@ function renderTrImport(body, main) {
       return rows;
     };
 
+    $$("[data-pdf-paste]", body).forEach((btn) => {
+      btn.onclick = () => {
+        const d = TR.pdfDocs[Number(btn.dataset.pdfPaste)];
+        if (!d) return;
+        if (d.sid) {
+          const st = S.students.find((s) => s.f.Title === d.sid);
+          if (st && st.f.Grade) TR.grade = st.f.Grade;
+          TR.studentId = d.sid;
+          const gNum = trGradeNum(d.grade);
+          TR.editGrade = gNum >= 9 && gNum <= 12 ? gNum : 9;
+          TR.editKey = "";
+          TR.editDirty = false;
+          TR.pasteOpen = true;
+          TR.subTab = "student";
+          viewTranscriptStudio(main);
+          flash("info", `Copy marks from "${d.fileName}" and paste them below for ${d.fullName || d.sid} (Grade ${TR.editGrade}).`);
+        } else {
+          TR.bulkMode = "paste";
+          renderTrImport(body, main);
+          flash("info", `Select the bobae in Report Card PDFs to jump straight to their section, or paste marks here for "${d.fileName}".`);
+        }
+      };
+    });
+
     const btnPrev = $("#trPdfToPreview", body);
     if (btnPrev) btnPrev.onclick = () => {
       const raw = pdfToFlatRows(false).filter((r) => r.StudentID || r.FullName);
-      TR.bulkParsed = trValidateBulkRawRows(raw, "Report Card PDF");
+      const parsedPdf = trValidateBulkRawRows(raw, "Report Card PDF");
+      const attUpdates = [];
+      for (const d of TR.pdfDocs || []) {
+        const gNum = trGradeNum(d.grade);
+        if (d.sid && d.attendance && gNum >= 9 && gNum <= 12) {
+          attUpdates.push({
+            sid: d.sid,
+            fullName: d.fullName || d.rawName || "",
+            g: gNum,
+            sem: d.sem === 2 ? 2 : 1,
+            att: d.attendance,
+          });
+        }
+      }
+      parsedPdf.attendanceUpdates = attUpdates;
+      TR.bulkParsed = parsedPdf;
       renderTrImport(body, main);
     };
     const btnXlsx = $("#trPdfDlXlsx", body);
@@ -2232,11 +2339,12 @@ function renderTrImport(body, main) {
     $("#trClearBulk", body).onclick = () => { TR.bulkPaste = ""; TR.bulkParsed = null; renderTrImport(body, main); };
   }
 
-  if (parsed && parsed.valid.length) {
+  if (parsed && (parsed.valid.length || (parsed.attendanceUpdates && parsed.attendanceUpdates.length))) {
     $("#trDiscardImport", body).onclick = () => { TR.bulkParsed = null; TR.bulkFileName = ""; renderTrImport(body, main); };
     $("#trCommitImport", body).onclick = async () => {
       if (!S.lists[L.history]) return flash("error", "Transcript History list doesn't exist yet.");
-      const rows = parsed.valid;
+      const rows = parsed.valid || [];
+      const attUpdates = parsed.attendanceUpdates || [];
       TR.bulkBusy = true;
       const btn = $("#trCommitImport", body);
       const stat = $("#trImpStat", body);
@@ -2271,18 +2379,66 @@ function renderTrImport(body, main) {
           const res = await batch(reqs);
           failed += batchFailures(res).length;
           done += slice.length;
-          const pct = Math.round((done / rows.length) * 100);
+          const pct = Math.round((done / Math.max(1, rows.length)) * 100);
           bar.style.width = `${pct}%`;
-          stat.textContent = `Saved ${done} of ${rows.length} rows…`;
+          stat.textContent = `Saved ${done} of ${rows.length} mark rows…`;
         }
+
+        // Auto-save Attendance pulled from Report Card PDFs into Transcript Info
+        let attSaved = 0;
+        let attFailed = 0;
+        if (attUpdates.length && S.lists[L.transcriptInfo]) {
+          stat.textContent = "Saving attendance to Transcript Info…";
+          const bySid = new Map();
+          for (const u of attUpdates) {
+            if (!bySid.has(u.sid)) bySid.set(u.sid, []);
+            bySid.get(u.sid).push(u);
+          }
+          const attReqs = [];
+          for (const [sid, list] of bySid.entries()) {
+            const existingItem = TR.infoBySid.get(sid);
+            const info = trParseInfo(existingItem);
+            let mergedAtt = { ...info.att };
+            for (const u of list) {
+              mergedAtt = trMergePdfAttendance(mergedAtt, u.g, u.sem, u.att);
+            }
+            const st = S.students.find((s) => s.f.Title === sid);
+            const fields = {
+              Title: sid,
+              StudentID: sid,
+              FullName: (st && st.f.FullName) || list[0].fullName || "",
+              Attendance: trSerializeInfoPayload(mergedAtt, info.overrides, info.cbBasis, info.cbNote),
+            };
+            if (existingItem && existingItem.id) {
+              attReqs.push({ method: "PATCH", url: `${itemsUrl(L.transcriptInfo)}/${existingItem.id}/fields`, body: fields });
+            } else {
+              attReqs.push({ method: "POST", url: itemsUrl(L.transcriptInfo), body: { fields } });
+            }
+          }
+          for (let i = 0; i < attReqs.length; i += CHUNK) {
+            const slice = attReqs.slice(i, i + CHUNK);
+            const res = await batch(slice);
+            const bad = batchFailures(res).length;
+            attFailed += bad;
+            attSaved += slice.length - bad;
+          }
+          const infoItems = await readList(L.transcriptInfo);
+          TR.infoBySid = new Map();
+          for (const it of infoItems) {
+            if (it.f.StudentID === TR_CONFIG_ID || it.f.Title === TR_CONFIG_ID) TR.configItem = it;
+            else if (it.f.StudentID || it.f.Title) TR.infoBySid.set(it.f.StudentID || it.f.Title, it);
+          }
+        }
+
         TR.historyItems = await readList(L.history);
         TR.editKey = "";
         TR.bulkBusy = false;
         TR.bulkParsed = null;
         TR.bulkFileName = "";
         TR.bulkPaste = "";
-        if (failed) flash("warn", `Imported ${rows.length - failed} rows (${failed} failed). Check Readiness to verify.`);
-        else flash("ok", `Successfully imported ${rows.length} historical mark row(s) into SharePoint.`);
+        const attMsg = attSaved ? ` and attendance for ${attSaved} bobae(s)` : "";
+        if (failed || attFailed) flash("warn", `Imported ${rows.length - failed} mark row(s)${attMsg} (${failed + attFailed} failed). Check Readiness to verify.`);
+        else flash("ok", `Successfully imported ${rows.length} mark row(s)${attMsg} into SharePoint.`);
         renderTrImport(body, main);
       } catch (e) {
         TR.bulkBusy = false;
@@ -2537,104 +2693,51 @@ function renderTrSettings(body, main) {
   paint();
 }
 
-// ── Sub-tab 5: Interactive Transcript How-to Guide ───────────
+// ── Sub-tab 5: Short Transcript Quick Guide ──────────────────
 const TR_GUIDE_TOPICS = [
   {
-    id: "missing_year",
-    label: "G9, G10, or G11 is missing (1 student)",
-    short: "Enter or paste past marks for one student",
-    title: "If G9, G10, or G11 is missing for a single student",
-    tip: "Use this when you have a student's older paper or Excel report card from before Fall 2026.",
+    id: "pdf_upload",
+    label: "Bulk upload PDFs or Excel",
+    short: "Upload a folder of old Report Card PDFs or a G12/G11 Excel sheet",
+    title: "Upload past marks (PDFs or Excel)",
     steps: [
-      "Open <b>Readiness</b> and pick the student's current grade (G12, G11, or G10). Any missing year is highlighted in red as <b>Missing</b>.",
-      "Click <b>Edit G9</b> (or G10 / G11) on that student's row. It opens <b>Student &amp; Past Marks</b> straight to that missing grade.",
-      "Check the <b>Academic year</b> box (auto-suggested, e.g. 2024-25), then either click <b>+ Add course</b> to type rows or click <b>Paste from Excel</b> (columns: <code>Course [Tab] S1 [Tab] S2</code>).",
-      "Click <b>Save Grade X</b>. The student's GPA and A4 transcript preview update right away.",
+      "Open <b>Bulk Import</b>.",
+      "<b>From old Report Card PDFs:</b> Click <b>Select Folder of PDFs</b> (or drop files). Check the auto-matched bobae, grade, year, and semester, then click <b>Load into Import Preview → Import</b>.",
+      "<b>From Excel:</b> Pick <b>G12</b> or <b>G11</b> and click <b>Download Template (.xlsx)</b> (names &amp; IDs are preloaded), fill in marks, and upload it under <b>Excel / CSV</b>.",
+    ],
+    actions: [
+      { label: "Open Bulk Import →", tab: "import", primary: true },
+      { label: "Check Readiness →", tab: "readiness" },
+    ],
+  },
+  {
+    id: "missing_year",
+    label: "1 student's past marks",
+    short: "Add or fix G9, G10, or G11 for one student",
+    title: "Edit or add past marks for one student",
+    steps: [
+      "Open <b>Readiness</b>, pick the grade, and click <b>Edit G9</b> (or G10 / G11) on the student's row.",
+      "Add courses or click <b>Paste from Excel</b> (<code>Course [Tab] S1 [Tab] S2</code>), then click <b>Save Grade X</b>.",
+      "Credits auto-fill from the official criteria. If Art or Music is a major subject, switch it to <b>1 (Major)</b> under <i>Course credits &amp; overrides</i>.",
     ],
     actions: [
       { label: "Open Readiness →", tab: "readiness", primary: true },
       { label: "Open Student & Past Marks →", tab: "student" },
-    ],
-  },
-  {
-    id: "bulk_upload",
-    label: "Bulk upload a whole grade",
-    short: "Import an Excel / CSV sheet for many students at once",
-    title: "If you want to upload past marks for many students at once",
-    tip: "Best for importing a full class of G9–G11 marks from previous school years in one go.",
-    steps: [
-      "Open <b>Bulk Import</b>.",
-      "Click <b>Download Blank Template (.xlsx)</b> if you need the column format: <code>StudentID, Grade, AcademicYear, Semester, Course, Mark</code> (plus optional <code>Credits</code>).",
-      "Drop your completed <b>.xlsx / .csv</b> file into the upload box — or switch to <b>Paste from Excel</b> to paste directly from a spreadsheet.",
-      "Check the preview summary (green = new rows, amber = updates to existing rows, red = StudentID or mark errors to fix), then click <b>Import into SharePoint</b>.",
-    ],
-    actions: [
-      { label: "Open Bulk Import →", tab: "import", primary: true },
-      { label: "Check Readiness afterward →", tab: "readiness" },
-    ],
-  },
-  {
-    id: "credits",
-    label: "Art / Music Major or \"no credit\" warning",
-    short: "Override 0.25 → 1 credit or add a custom course rule",
-    title: "If a course shows a \"no credit\" warning or needs 1 credit (Major)",
-    tip: "Credits auto-fill from Ryan Park's table: A Level / AS = 2, AS Global Perspectives / IGCSE / Academic English / Chinese = 1, PE = 0.5, Art / Music / Electives / PSME / Careers = 0.25.",
-    steps: [
-      "<b>For one student (e.g. Art Major or Music Major = 1 credit):</b> Open <b>Student &amp; Past Marks</b>, scroll to <b>Course credits &amp; overrides</b>, change that course from <code>Auto (0.25)</code> to <code>1 (Major)</code>, and click <b>Save details &amp; overrides</b>.",
-      "<b>For a new school-wide course (e.g. AP or transfer subject):</b> Open <b>Settings → 3 · Credit Point Criteria → + Add custom rule</b>, enter the course keyword and credit value, and click <b>Save Transcript Settings</b>.",
-      "Once every course has a credit value, the red warning clears and <b>Print A4 Transcript</b> unlocks automatically.",
-    ],
-    actions: [
-      { label: "Open Student & Past Marks →", tab: "student", primary: true },
-      { label: "Open Settings (Custom Rules) →", tab: "settings" },
-    ],
-  },
-  {
-    id: "fall2026",
-    label: "Current year marks not showing yet?",
-    short: "Why Midterm doesn't count & how Fall 2026+ auto-syncs",
-    title: "How Fall 2026 onward works (and why Midterm doesn't appear)",
-    tip: "From Fall 2026 onward, every G9–G12 Final mark entered by teachers is stored permanently in SharePoint — you never need to re-upload them.",
-    steps: [
-      "<b>Midterm vs Final:</b> Official transcripts only include <b>Final</b> semester marks, never Midterm. During Midterm, the current grade stays blank until teachers enter Final marks.",
-      "<b>Just entered by a teacher?</b> Click <b>Refresh</b> at the top right of Transcripts to pull the latest Final marks from SharePoint immediately.",
-      "<b>Future years are automatic:</b> Because Fall 2026, Spring 2027, and every semester after are saved permanently in SharePoint, each student's transcript builds itself year by year from G9 to G12.",
-    ],
-    actions: [
-      { label: "Refresh SharePoint marks now", refresh: true, primary: true },
-      { label: "Open Readiness →", tab: "readiness" },
     ],
   },
   {
     id: "print_a4",
-    label: "Finish details & print A4 transcript",
-    short: "Set Gender, Grad date, Date issued, Attendance & signatory",
-    title: "Before printing an official A4 transcript",
-    tip: "Details and signatory settings save in SharePoint so everyone on the Transcripts team sees the same official output.",
+    label: "Finish details & print A4",
+    short: "Set Gender, Grad date, Attendance & print",
+    title: "Finish and print an official A4 transcript",
     steps: [
-      "Open <b>Readiness</b> and click <b>Transcript</b> on the student (or pick them in <b>Student &amp; Past Marks</b>).",
-      "Fill in <b>Gender</b>, <b>Graduation date</b>, <b>Date issued</b> (calendar picker), and yearly <b>Attendance</b>, then click <b>Save details &amp; overrides</b>.",
-      "Need to change the Registrar name, title, signature image, or Linear vs Banded 4.0 GPA scale? Update them once under <b>Settings</b>.",
-      "Click <b>Print A4 Transcript</b> (print on A4 paper or Save as PDF), then add the physical school seal and WASC stamp.",
+      "Open <b>Readiness</b> and click <b>Transcript</b> on the student.",
+      "Check <b>Gender</b>, <b>Graduation date</b>, <b>Date issued</b>, and <b>Attendance</b>, then click <b>Save details &amp; overrides</b>.",
+      "Click <b>Print A4 Transcript</b>, then apply the school seal and WASC stamp.",
     ],
     actions: [
       { label: "Open Student & Past Marks →", tab: "student", primary: true },
       { label: "Open Settings →", tab: "settings" },
-    ],
-  },
-  {
-    id: "excel_export",
-    label: "Export to Excel (.xlsx)",
-    short: "Download a full grade checklist or a single student sheet",
-    title: "Exporting transcript summaries to Excel",
-    tip: "Great for sharing readiness status with leadership or archiving GPA checks.",
-    steps: [
-      "<b>Whole grade readiness table:</b> Go to <b>Readiness</b>, pick <b>G12 / G11 / G10</b>, and click <b>Export G12 (.xlsx)</b>.",
-      "<b>One student's full transcript data:</b> Go to <b>Student &amp; Past Marks</b>, pick the student, and click <b>Export Student (.xlsx)</b>.",
-    ],
-    actions: [
-      { label: "Open Readiness →", tab: "readiness", primary: true },
-      { label: "Open Student & Past Marks →", tab: "student" },
     ],
   },
 ];
@@ -2644,23 +2747,21 @@ function renderTrGuide(body, main) {
 
   body.innerHTML = `
     <div class="card no-print">
-      <h3 style="margin-top:0">How marks get onto a Transcript (The Simple Rule)</h3>
       <div class="tr-split">
         <div class="notice ok" style="margin:0">
-          <b>From Fall 2026 onward → Automatic (SharePoint)</b><br>
-          All Grade 9–12 <b>Final</b> marks entered by teachers in <i>My classes</i> are saved permanently in SharePoint and flow into transcripts on their own. <b>No Excel upload needed</b> for Fall 2026 or any future semester. <i>(Midterm marks do not appear on transcripts.)</i>
+          <b>Fall 2026 onward → Automatic</b><br>
+          Final marks entered by teachers flow into transcripts on their own.
         </div>
         <div class="notice info" style="margin:0">
-          <b>Before Fall 2026 (past years G9–G11) → Upload once</b><br>
-          Marks earned before this portal existed are entered once into <b>Transcript History</b> — either one student at a time (<b>Student &amp; Past Marks</b>) or a whole grade at once (<b>Bulk Import</b>). Once saved, they merge permanently with live SharePoint marks.
+          <b>Before Fall 2026 (G9–G11) → Upload once</b><br>
+          Drop past Report Card PDFs (or an Excel sheet) under <b>Bulk Import</b>.
         </div>
       </div>
     </div>
 
     <div class="card no-print">
-      <h3 style="margin:0 0 4px">What do you need to do?</h3>
-      <p class="small muted" style="margin:0 0 12px">Click any situation below for the exact steps and a direct button to the right screen.</p>
-      <div class="tr-guide-picks" role="group" aria-label="Transcript how-to scenarios">
+      <h3 style="margin:0 0 10px">Quick Guide</h3>
+      <div class="tr-guide-picks" role="group" aria-label="Transcript quick guide">
         ${TR_GUIDE_TOPICS.map((t) => `
           <button type="button" class="tr-guide-pick" data-gt="${t.id}" aria-pressed="${t.id === active.id}">
             <b>${esc(t.label)}</b>
@@ -2669,38 +2770,14 @@ function renderTrGuide(body, main) {
       </div>
 
       <div style="padding:14px 16px; border-radius:10px; border:1px solid var(--border); background:var(--surface-2)">
-        <h3 style="margin:0 0 4px">${esc(active.title)}</h3>
-        <p class="small muted" style="margin:0 0 8px">${esc(active.tip)}</p>
-        <ol class="tr-guide-steps small">
+        <h3 style="margin:0 0 8px">${esc(active.title)}</h3>
+        <ol class="tr-guide-steps small" style="margin:0">
           ${active.steps.map((s) => `<li>${s}</li>`).join("")}
         </ol>
         <div class="tr-actions-bar" style="margin-top:12px">
-          ${active.actions.map((a) => `<button type="button" class="btn ${a.primary ? "primary" : ""}" ${a.tab ? `data-go-tr="${a.tab}"` : `data-go-refresh="1"`}>${esc(a.label)}</button>`).join("")}
+          ${active.actions.map((a) => `<button type="button" class="btn ${a.primary ? "primary" : ""}" data-go-tr="${a.tab}">${esc(a.label)}</button>`).join("")}
         </div>
       </div>
-    </div>
-
-    <div class="card no-print">
-      <h3 style="margin:0 0 10px">Quick Map of the 4 Workspace Tabs</h3>
-      <div class="tr-kpi-grid" style="margin-bottom:0">
-        <button type="button" class="tr-guide-pick" data-go-tr="readiness">
-          <b>1 · Readiness</b>
-          <span>Check G10–G12 status at a glance — see missing prior years, missing Gender/Grad date, GPA, and export a grade Excel checklist.</span>
-        </button>
-        <button type="button" class="tr-guide-pick" data-go-tr="student">
-          <b>2 · Student &amp; Past Marks</b>
-          <span>Add or paste 1 student's past marks, override Art/Music Major credits, edit Attendance/Date issued, and print A4.</span>
-        </button>
-        <button type="button" class="tr-guide-pick" data-go-tr="import">
-          <b>3 · Bulk Import</b>
-          <span>Download the Excel template and upload or paste pre-2026 marks for a whole grade in one batch.</span>
-        </button>
-        <button type="button" class="tr-guide-pick" data-go-tr="settings">
-          <b>4 · Settings</b>
-          <span>Change the official signatory name/signature, switch Linear vs Banded 4.0 GPA scale, and add custom credit rules.</span>
-        </button>
-      </div>
-      <p class="small muted" style="margin:12px 0 0"><b>Access &amp; safety:</b> Only Admins, Admin team, and Transcripts team (set in <i>Setup → step 3</i>) can view or edit transcripts. Editing past marks never modifies teachers' live SharePoint mark lists.</p>
     </div>`;
 
   $$("[data-gt]", body).forEach((btn) => {
@@ -2712,15 +2789,6 @@ function renderTrGuide(body, main) {
   $$("[data-go-tr]", body).forEach((btn) => {
     btn.onclick = () => {
       TR.subTab = btn.dataset.goTr;
-      viewTranscriptStudio(main);
-    };
-  });
-  $$("[data-go-refresh]", body).forEach((btn) => {
-    btn.onclick = () => {
-      TR.loaded = false;
-      TR.editKey = "";
-      TR.editDirty = false;
-      TR.subTab = "readiness";
       viewTranscriptStudio(main);
     };
   });

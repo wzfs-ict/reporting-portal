@@ -452,7 +452,7 @@ function tabsFor() {
 function renderShell() {
   $("#schoolName").textContent = C.schoolName;
   $("#appName").textContent = C.appName;
-  $("#footer").textContent = `Mr Glen Joshua (${P().semester} ${P().academicYear.slice(0, 4)}) · ${C.version} · Uses Zhongshi Microsoft SharePoint as database`;
+  $("#footer").textContent = `WZFS Reporting Portal ${C.version} · Built by Mr Glen Joshua · ${P().semester} ${P().academicYear.slice(0, 4)} · SharePoint`;
   if (!account) { $("#who").textContent = ""; $("#authBtn").innerHTML = ""; $("#tabs").innerHTML = ""; return; }
   $("#who").textContent = account.name || S.me;
   const hodToggleHtml = isHodOnly() && !S.loadErr ? previewAsStudentToggleHtml() : "";

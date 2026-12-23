@@ -8,7 +8,7 @@
 window.APP_CONFIG = {
   appName: "WZFS Reporting",
   schoolName: "Weihai Zhongshi Foreign School",
-  version: "V1",
+  version: "V3",
 
   // Microsoft Entra app registration (README step 2)
   tenantId: "59aaa89c-ebfe-417a-bcdf-21065b509cf4",
