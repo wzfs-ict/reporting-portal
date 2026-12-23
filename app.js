@@ -2845,17 +2845,30 @@ function bindYearTools() {
 
     const catDatalist = `<datalist id="mcCatList">${[...new Set([defaultServiceCat, ...catsNow])].sort().map((c) => `<option value="${esc(c)}">`).join("")}</datalist>`;
 
+    const springOnlyShown = list.filter((c) => c.f.Season === "Spring");
+
     $("#mgAwards").innerHTML = `
       ${catDatalist}
       ${auditHtml}
       ${serviceBoxHtml}
-      <p class="small muted" style="margin:0 0 6px">Tip: You can rename any award, move it to another category (such as <b>${esc(defaultServiceCat)}</b>), or change its certificate type directly in the table below.</p>
+      <div class="row" style="gap:8px; align-items:center; justify-content:space-between; margin:0 0 8px; flex-wrap:wrap">
+        <span class="small muted">Edit title, category, certificate type, or season inline below.</span>
+        ${list.length ? `<div class="row" style="gap:6px; align-items:center">
+          ${springOnlyShown.length ? `<button type="button" class="btn small" id="bulkSpringToBoth" title="Change every shown Spring-only award to All year (Fall & Spring)">Include Fall for ${springOnlyShown.length} Spring-only</button>` : ""}
+          <select id="bulkSeasonVal" style="width:auto;min-width:155px">
+            <option value="Both">All year (Fall &amp; Spring)</option>
+            <option value="Fall">Fall only</option>
+            <option value="Spring">Spring only</option>
+          </select>
+          <button type="button" class="btn small" id="bulkSeasonApply">Set ${list.length} shown</button>
+        </div>` : ""}
+      </div>
       <div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th>Award (editable)</th><th>Category (editable)</th><th>Certificate type</th><th>Season</th><th>Department</th><th class="center">Advisors only</th><th class="center">Shown</th><th></th></tr></thead><tbody>
         ${list.map((c) => `<tr>
           <td><input type="text" data-title="${c.id}" value="${esc(c.f.Title || "")}" style="min-width:170px"></td>
           <td><input type="text" list="mcCatList" data-cat="${c.id}" value="${esc(c.f.Category || "")}" style="min-width:135px"></td>
           <td><select data-ctype="${c.id}" style="min-width:155px">${p.certificateTypes.map((t) => `<option ${c.f.CertificateType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></td>
-          <td><select data-season="${c.id}" style="width:92px">${["Both", "Fall", "Spring"].map((s) => `<option ${(c.f.Season || "Both") === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
+          <td><select data-season="${c.id}" style="width:105px">${[["Both", "All year"], ["Fall", "Fall"], ["Spring", "Spring"]].map(([val, lbl]) => `<option value="${val}" ${(c.f.Season || "Both") === val ? "selected" : ""}>${lbl}</option>`).join("")}</select></td>
           <td><select data-dept="${c.id}" style="width:105px">${CERT_DEPTS.map((d) => `<option ${(c.f.Dept || "School") === d ? "selected" : ""}>${d}</option>`).join("")}</select></td>
           <td class="center"><input type="checkbox" data-advonly="${c.id}" ${advisorOnly(c) ? "checked" : ""}></td>
           <td class="center"><input type="checkbox" data-active="${c.id}" ${c.f.Active !== false ? "checked" : ""}></td>
@@ -2864,9 +2877,9 @@ function bindYearTools() {
       </tbody></table></div>
       <div class="grid" style="align-items:end">
         <label><span>Category (pick or type a new one)</span><input id="naCat" list="mcCatList" value="${esc(S.mcCat || "")}"></label>
-        <label><span>New award name</span><input id="naName" maxlength="160" placeholder="e.g. Teacher Assistant"></label>
-        <label><span>Certificate type</span><select id="naType">${p.certificateTypes.map((t) => `<option>${esc(t)}</option>`).join("")}</select></label>
-        <label><span>Season</span><select id="naSeason"><option>Both</option><option>Fall</option><option>Spring</option></select></label>
+        <label><span>New award name</span><input id="naName" maxlength="160" placeholder="e.g. English Ambassador"></label>
+        <label><span>Certificate type</span><select id="naType">${p.certificateTypes.map((t) => `<option ${S.naLastType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+        <label><span>Season</span><select id="naSeason">${[["Both", "All year (Fall & Spring)"], ["Fall", "Fall"], ["Spring", "Spring"]].map(([val, lbl]) => `<option value="${val}" ${(S.naLastSeason || "Both") === val ? "selected" : ""}>${lbl}</option>`).join("")}</select></label>
         <div><button class="btn" id="naAdd">Add award</button></div>
       </div>`;
     const patch = async (id, fields, undo) => {
@@ -3010,17 +3023,41 @@ function bindYearTools() {
     $$("[data-ctype]").forEach((s) => { const was = s.value; s.onchange = async () => { await patch(s.dataset.ctype, { CertificateType: s.value }, () => (s.value = was)); drawAwards(); }; });
     $$("[data-active]").forEach((c) => (c.onchange = async () => { await patch(c.dataset.active, { Active: c.checked }, () => (c.checked = !c.checked)); drawAwards(); }));
     $$("[data-advonly]").forEach((c) => (c.onchange = () => patch(c.dataset.advonly, { GivenBy: c.checked ? "Advisors" : "" }, () => (c.checked = !c.checked))));
+    const applyBulkSeason = async (targets, targetSeason, btnEl) => {
+      const toChange = targets.filter((c) => (c.f.Season || "Both") !== targetSeason);
+      if (!toChange.length) return flash("ok", `All ${targets.length} shown award(s) are already set to ${seasonLabel(targetSeason)}.`);
+      if (!confirm(`Set Season to "${seasonLabel(targetSeason)}" for ${toChange.length} award(s) in SharePoint?`)) return;
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await batch(toChange.map((c) => ({ method: "PATCH", url: `${itemsUrl(L.catalogue)}/${c.id}/fields`, body: { Season: targetSeason } })));
+        const bad = batchFailures(res);
+        toChange.forEach((c, i) => { if (res[i] && res[i].status < 300) c.f.Season = targetSeason; });
+        S.catalogue = teacherCatalogue();
+        flash(bad.length ? "warn" : "ok", `Updated Season to ${seasonLabel(targetSeason)} for ${toChange.length - bad.length} award(s)${bad.length ? ` (${bad.length} failed)` : ""}.`);
+        drawAwards();
+      } catch (e) {
+        flash("error", e.message || "Couldn't update seasons.");
+        if (btnEl) btnEl.disabled = false;
+      }
+    };
+    const bulkBtn = $("#bulkSeasonApply");
+    if (bulkBtn) bulkBtn.onclick = () => applyBulkSeason(list, $("#bulkSeasonVal").value, bulkBtn);
+    const bulkSprBtn = $("#bulkSpringToBoth");
+    if (bulkSprBtn) bulkSprBtn.onclick = () => applyBulkSeason(springOnlyShown, "Both", bulkSprBtn);
+
     $$("[data-season]").forEach((s) => { const was = s.value; s.onchange = () => patch(s.dataset.season, { Season: s.value }, () => (s.value = was)); });
     $$("[data-dept]").forEach((s) => { const was = s.value; s.onchange = () => patch(s.dataset.dept, { Dept: s.value }, () => (s.value = was)); });
     $("#naAdd").onclick = async () => {
       const cat = $("#naCat").value.replace(/\s+/g, " ").trim(), name = $("#naName").value.replace(/\s+/g, " ").trim();
+      const cType = $("#naType").value, cSeason = $("#naSeason").value;
       if (!cat || !name) return flash("warn", "Give the award a category and a name.");
       if (allNow.some((c) => lc(c.f.Category) === lc(cat) && lc(c.f.Title) === lc(name))) return flash("warn", `"${name}" is already in ${cat}. Tick "Shown" if it's hidden.`);
       try {
-        const it = await graph("POST", itemsUrl(L.catalogue), { fields: { Title: name, Category: cat, CertificateType: $("#naType").value, Season: $("#naSeason").value, Active: true,
+        const it = await graph("POST", itemsUrl(L.catalogue), { fields: { Title: name, Category: cat, CertificateType: cType, Season: cSeason, Active: true,
           SortOrder: Math.max(0, ...allNow.map((c) => c.f.SortOrder || 0)) + 1 } });
         S.catalogueAll.push(norm(it)); S.catalogue = teacherCatalogue();
-        S.mcCat = cat; drawAwards(); flash("ok", `Added "${name}".`);
+        S.mcCat = cat; S.naLastType = cType; S.naLastSeason = cSeason;
+        drawAwards(); flash("ok", `Added "${name}" (${seasonLabel(cSeason)}).`);
       } catch (e) { flash("error", e.message); }
     };
   };
