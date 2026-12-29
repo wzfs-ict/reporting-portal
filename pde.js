@@ -160,7 +160,7 @@ function pdeSubjectsFor(grade) {
   // In bobae-only login, S.subjects isn't loaded so rely directly on PDE Settings
   if (!S.subjects || !S.subjects.length) return saved;
   const hidden = new Set(S.subjects.filter((s) => s.f.Grade === grade && s.f.PrintsOnCard === false).map((s) => lc(s.f.Title)));
-  const goalSet = new Set(S.pde.goals.filter((g) => g.f.Grade === grade).map((g) => lc(g.f.Subject)));
+  const goalSet = new Set(S.pde.goals.filter((g) => g.f.Grade === grade && !isCvSubject(g.f.Subject)).map((g) => lc(g.f.Subject)));
   const out = [];
   const seen = new Set();
   const push = (sub) => {
@@ -219,9 +219,11 @@ function viewMyGoals(main) {
     </div>
     ${!subs.length ? notice("warn", "Your subjects haven't been set up yet. Please tell your advisor.") : ""}
     <div class="sg-grid">${subs.map((s) => goalCard(st, s, "bobae")).join("")}</div>
+    ${cvBobaeCardHtml(st, "bobae")}
     ${myCardsHtml(st.Title)}
     <p class="small muted" style="margin-top:14px">Only you, your teachers, and your advisor can see your goals and your behaviour cards.</p>`;
   bindGoalCards(main, "Bobae", () => viewMyGoals(main));
+  cvBindBobaeCard(main, "Bobae", () => viewMyGoals(main));
   const pv = $("#pvBobae"); if (pv) pv.onchange = (e) => { S.previewStudent = e.target.value; S.sgOpenKey = ""; render(); };
 }
 
@@ -264,7 +266,7 @@ function viewPdeGoals(box) {
     return {
       g: x, n: r.length, subs: sb.length, set, assessed, slots: r.length * sb.length,
       full: r.filter((s) => sb.length && sb.every((y) => goalOf(s.f.Title, y))).length,
-      targets: S.pde.goals.filter((gl) => gl.f.Grade === x && !blank(gl.f.TargetScore)).map((gl) => Number(gl.f.TargetScore)),
+      targets: S.pde.goals.filter((gl) => gl.f.Grade === x && !isCvSubject(gl.f.Subject) && !blank(gl.f.TargetScore)).map((gl) => Number(gl.f.TargetScore)),
     };
   });
   const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
@@ -328,7 +330,8 @@ function viewPdeGoals(box) {
             <td class="num">${n}/${subs.length}</td>${onBehalf ? `<td><button class="btn small" data-enter="${esc(s.f.Title)}">Enter goals</button></td>` : ""}</tr>`;
         }).join("") || `<tr><td class="muted" colspan="${subs.length + 2}">No Bobaes.</td></tr>`}
       </tbody></table></div>
-      <div id="enterBox"></div>` : ""}
+      <div id="enterBox"></div>
+      ${cvAdvisorPanelHtml(g, roster, canAdvise(g) || isAdmin())}` : ""}
     ${sgRenderAwardHintsPanel(awardScopeGrades)}
     ${!teach.length && !grades.length ? `<p class="muted">Goals appear here for the classes you teach.</p>` : ""}`;
 
@@ -352,6 +355,7 @@ function viewPdeGoals(box) {
 
   sgBindAwardHints(box, awardScopeGrades, () => { viewPdeGoals(box); flash("ok", "Added selected PDE goal awards to the official Awards list."); });
 
+  cvBindAdvisorPanel(box, g, roster, () => viewPdeGoals(box));
   const gs = $("#pdeGrade", box); if (gs) gs.onchange = (e) => { S.pdeGrade = e.target.value; render(); };
   const pa = $("#pdeAll", box); if (pa) pa.onclick = () => { S.pdeAllGrades = !S.pdeAllGrades; render(); };
   $$("[data-pgrade]", box).forEach((b) => (b.onclick = () => { S.pdeGrade = b.dataset.pgrade; render(); const h = $("#pdeGradeHead"); if (h) h.scrollIntoView({ behavior: "smooth" }); }));
@@ -359,8 +363,10 @@ function viewPdeGoals(box) {
     const st = studentById(b.dataset.enter).f;
     const drawEnter = () => {
       $("#enterBox", box).innerHTML = `<h3 style="margin-top:16px">Goals for ${esc(st.CalledName || st.FullName)} (entered by you as advisor)</h3>
-        <div class="sg-grid">${subs.map((x) => goalCard(st, x, "advisor")).join("")}</div>`;
+        <div class="sg-grid">${subs.map((x) => goalCard(st, x, "advisor")).join("")}</div>
+        ${cvBobaeCardHtml(st, "advisor")}`;
       bindGoalCards($("#enterBox", box), "Advisor: " + S.meName, drawEnter);
+      cvBindBobaeCard($("#enterBox", box), "Advisor: " + S.meName, drawEnter);
     };
     drawEnter();
     $("#enterBox", box).scrollIntoView({ behavior: "smooth" });
@@ -1025,7 +1031,7 @@ function mountPdeAnalytics(box, opts = {}) {
     const r = rosterFor(g), sb = pdeSubjectsFor(g);
     const set = r.reduce((t, s) => t + sb.filter((y) => goalOf(s.f.Title, y)).length, 0);
     const full = r.filter((s) => sb.length && sb.every((y) => goalOf(s.f.Title, y))).length;
-    const targets = S.pde.goals.filter((gl) => gl.f.Grade === g && !blank(gl.f.TargetScore)).map((gl) => Number(gl.f.TargetScore));
+    const targets = S.pde.goals.filter((gl) => gl.f.Grade === g && !isCvSubject(gl.f.Subject) && !blank(gl.f.TargetScore)).map((gl) => Number(gl.f.TargetScore));
     const coreMarks = (S.marks[g] || []).filter((m) => !blank(m.f.Score) && (!sb.length || sb.includes(m.f.Subject))).map((m) => Number(m.f.Score));
     const green = r.reduce((t, s) => t + greenTotal(s.f.Title), 0);
     const yellow = r.reduce((t, s) => t + yellowTotal(s.f.Title), 0);

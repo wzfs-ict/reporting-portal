@@ -1418,3 +1418,663 @@ function viewPdeGoalBank(box) {
     };
   }
 }
+
+// ─────────────────────────────────────────────────────────────
+//  WZFS 5 Core Values (Bobae 1+1 Focus + Advisor 5-Value Rubric)
+//  Stored inside existing PDE Goals list using reserved Subject
+//  keys (__CORE_VALUE_BOBAE__ / __CORE_VALUE_ADVISOR__) — zero
+//  SharePoint schema changes & full Bobae item-security safety.
+// ─────────────────────────────────────────────────────────────
+const CV_BOBAE_KEY = "__CORE_VALUE_BOBAE__";
+const CV_ADV_KEY = "__CORE_VALUE_ADVISOR__";
+const isCvSubject = (sub) => /^__CORE_VALUE_/i.test(String(sub || ""));
+
+const CV_LEVELS = [
+  { v: 1, short: "1 · Beginning",  label: "Beginning (1)" },
+  { v: 2, short: "2 · Developing", label: "Developing (2)" },
+  { v: 3, short: "3 · Proficient", label: "Proficient (3)" },
+  { v: 4, short: "4 · Advanced",   label: "Advanced (4)" },
+];
+
+const CV_LIST = [
+  {
+    key: "responsibility",
+    name: "Responsibility",
+    short: "Resp.",
+    area: "Attendance",
+    rubric: [
+      "Misses significant days without notice; submits many catch-up forms.",
+      "Misses some days; communicates occasionally; submits several catch-up forms.",
+      "Consistent attendance; communicates absences; submits few catch-up forms.",
+      "Perfect attendance; proactive in notifying; submits no catch-up forms.",
+    ],
+    starters: [
+      "Arrive on time every day and notify early if absent",
+      "Keep zero missing assignments or catch-up forms",
+      "Check my schedule each evening and pack everything ready",
+    ],
+  },
+  {
+    key: "respect",
+    name: "Respect",
+    short: "Respect",
+    area: "Attitude and Conduct",
+    rubric: [
+      "Disruptive behavior; often disrespectful.",
+      "Sometimes respectful; improving conduct.",
+      "Respectful; participates constructively.",
+      "Highly respectful; leads others in positive conduct.",
+    ],
+    starters: [
+      "Listen attentively in every class without side conversations",
+      "Speak kindly and support classmates during group work",
+      "Maintain zero yellow cards and lead by positive example",
+    ],
+  },
+  {
+    key: "self_expression",
+    name: "Self-expression",
+    short: "Self-expr.",
+    area: "Arts and performance activities",
+    rubric: [
+      "Limited creativity; follows instructions only.",
+      "Shows some creativity; needs guidance.",
+      "Demonstrates originality and personal style.",
+      "Highly creative; pushes boundaries of self-expression.",
+    ],
+    starters: [
+      "Share an original project or performance in Art or Music",
+      "Participate actively in a school assembly or showcase",
+      "Try a new creative technique and reflect on my style",
+    ],
+  },
+  {
+    key: "holistic",
+    name: "Holistic Education",
+    short: "Holistic",
+    area: "Participation in special events",
+    rubric: [
+      "Seldom joins in; lacks awareness of activities.",
+      "Participates occasionally; shows emerging interest.",
+      "Regular participation; values learning opportunities.",
+      "Proactively engages; inspires others to join.",
+    ],
+    starters: [
+      "Join at least two school events, clubs, or competitions",
+      "Volunteer to help organise a school or class activity",
+      "Encourage classmates to take part in special school events",
+    ],
+  },
+  {
+    key: "wisdom",
+    name: "Wisdom",
+    short: "Wisdom",
+    area: "Physical Activities",
+    rubric: [
+      "Disengaged; lacks commitment to physical health.",
+      "Participates but shows little initiative.",
+      "Committed to personal fitness; encourages others.",
+      "Advocates for health; leads initiatives in physical wellness.",
+    ],
+    starters: [
+      "Give full effort in every PE lesson and warm-up",
+      "Stay active at least 3 times a week outside class",
+      "Encourage teammates and practise healthy daily habits",
+    ],
+  },
+];
+
+const cvByKey = (k) => CV_LIST.find((c) => c.key === k) || null;
+const cvLevelLabel = (v) => (CV_LEVELS.find((x) => x.v === Number(v)) || {}).label || "–";
+
+function cvSemesterMonths() {
+  return /spring/i.test(String(P().semester || ""))
+    ? ["Mar", "Apr", "May", "Jun"]
+    : ["Sep", "Oct", "Nov", "Dec"];
+}
+
+function cvEnsureStyles() {
+  if (typeof document === "undefined" || document.getElementById("cv-styles")) return;
+  const st = document.createElement("style");
+  st.id = "cv-styles";
+  st.textContent = `
+    .cv-card { margin-top: 16px; }
+    .cv-halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 10px; }
+    .cv-half { padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+    .cv-half-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .cv-half-head b { font-size: 14px; }
+    .cv-checks { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+    .cv-checks label { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; margin: 0; cursor: pointer; font-weight: 500; color: var(--text); }
+    .cv-checks input[type="checkbox"] { width: auto; margin: 0; }
+    .cv-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .cv-chip { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer; text-align: left; }
+    .cv-chip:hover { border-color: var(--accent); }
+    .cv-summary-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
+    .cv-pill { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 12.5px; }
+    .cv-pill .cv-p-val { font-weight: 700; margin-top: 2px; }
+    .cv-adv-sel { width: 112px !important; min-width: 104px; padding: 4px 6px !important; font-size: 12.5px !important; }
+    .cv-m-grid { display: flex; gap: 5px; align-items: center; flex-wrap: nowrap; }
+    .cv-m-grid label { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; font-size: 10.5px; color: var(--muted); margin: 0; cursor: pointer; }
+    .cv-m-grid input[type="checkbox"] { width: auto; margin: 0; }
+  `;
+  document.head.appendChild(st);
+}
+
+function cvParseRowJson(row) {
+  if (!row || !row.f) return null;
+  const raw = String(row.f.GoalMeta || "").trim();
+  if (raw.startsWith("{")) {
+    try { return JSON.parse(raw); } catch (_) {}
+  }
+  const ap = String(row.f.ActionPlan || "");
+  const m = /\[\[SMART:(\{[\s\S]*\})\]\]\s*$/.exec(ap);
+  if (m) {
+    try { return JSON.parse(m[1]); } catch (_) {}
+  }
+  return null;
+}
+
+function cvRecordOf(sid) {
+  const bRow = goalOf(sid, CV_BOBAE_KEY);
+  const aRow = goalOf(sid, CV_ADV_KEY);
+  const bObj = cvParseRowJson(bRow) || {};
+  const aObj = cvParseRowJson(aRow) || {};
+  const bAdv = bObj.advisor && typeof bObj.advisor === "object" ? bObj.advisor : null;
+  const aAdv = aObj.advisor && typeof aObj.advisor === "object" ? aObj.advisor : null;
+  let adv = null;
+  if (bAdv && aAdv) adv = String(bAdv.updatedAt || "") >= String(aAdv.updatedAt || "") ? bAdv : aAdv;
+  else adv = bAdv || aAdv;
+  return {
+    bRow,
+    aRow,
+    p1: {
+      cv: bObj.p1?.cv || "",
+      goal: bObj.p1?.goal || "",
+      checks: { m1: Boolean(bObj.p1?.checks?.m1), m2: Boolean(bObj.p1?.checks?.m2) },
+    },
+    p2: {
+      cv: bObj.p2?.cv || "",
+      goal: bObj.p2?.goal || "",
+      checks: { m3: Boolean(bObj.p2?.checks?.m3), m4: Boolean(bObj.p2?.checks?.m4) },
+    },
+    advisor: {
+      ratings: {
+        responsibility: Number(adv?.ratings?.responsibility) || 0,
+        respect: Number(adv?.ratings?.respect) || 0,
+        self_expression: Number(adv?.ratings?.self_expression) || 0,
+        holistic: Number(adv?.ratings?.holistic) || 0,
+        wisdom: Number(adv?.ratings?.wisdom) || 0,
+      },
+      monthly: {
+        resp: [Boolean(adv?.monthly?.resp?.[0]), Boolean(adv?.monthly?.resp?.[1]), Boolean(adv?.monthly?.resp?.[2]), Boolean(adv?.monthly?.resp?.[3])],
+        respect: [Boolean(adv?.monthly?.respect?.[0]), Boolean(adv?.monthly?.respect?.[1]), Boolean(adv?.monthly?.respect?.[2]), Boolean(adv?.monthly?.respect?.[3])],
+      },
+      note: adv?.note || "",
+      by: adv?.by || "",
+      updatedAt: adv?.updatedAt || "",
+    },
+  };
+}
+
+// Compute zero-extra-work hints from existing subject Behaviour scores, PDE Cards, Attendance, Art/Music/PE marks, and Awards
+function cvAutoHintsFor(sid, grade) {
+  const hints = {};
+  const curRows = ((S.marks && S.marks[grade]) || []).filter((r) => r.f.StudentID === sid);
+  const midRows = ((S.midMarks && S.midMarks[grade]) || []).filter((r) => r.f.StudentID === sid);
+  const rows = curRows.length ? curRows : midRows;
+
+  // 1. Respect: average Behaviour across all subjects (Report card 1=Excellent -> Rubric 4=Advanced) + PDE Cards
+  const behVals = rows.map((r) => Number(r.f.Behaviour)).filter((v) => v >= 1 && v <= 4);
+  const gt = typeof greenTotal === "function" ? greenTotal(sid) : 0;
+  const yt = typeof yellowTotal === "function" ? yellowTotal(sid) : 0;
+  if (behVals.length) {
+    const avgBeh = behVals.reduce((a, b) => a + b, 0) / behVals.length;
+    let rubric = Math.round(5 - avgBeh); // 1->4, 2->3, 3->2, 4->1
+    if (yt >= 4) rubric = Math.min(rubric, 1);
+    else if (yt >= 2) rubric = Math.min(rubric, 2);
+    else if (yt === 0 && gt >= 5 && (5 - avgBeh) >= 3.3) rubric = 4;
+    rubric = Math.max(1, Math.min(4, rubric));
+    hints.respect = {
+      suggested: rubric,
+      note: `Auto-suggested ${rubric} from avg Behaviour ${avgBeh.toFixed(1)} (${behVals.length} subj)${gt || yt ? ` · ${gt}G/${yt}Y` : ""}`,
+    };
+  } else if (gt || yt) {
+    const rubric = yt >= 3 ? 2 : gt >= 4 && yt === 0 ? 4 : 3;
+    hints.respect = { suggested: rubric, note: `From cards: ${gt}G / ${yt}Y` };
+  }
+
+  // 2. Responsibility: check uploaded Attendance sheet if available
+  if (S.attendance && Array.isArray(S.attendance.rows)) {
+    const ar = S.attendance.rows.find((r) => {
+      const id = String(r.StudentID || r["Student ID"] || r.ID || "").trim().toLowerCase();
+      return id && id === lc(sid);
+    });
+    if (ar) {
+      const abs = Number(ar.Unauthorized || ar["Unauthorized Absences"] || ar.Absent || 0) || 0;
+      const auth = Number(ar.Authorized || ar["Authorized Absences"] || 0) || 0;
+      const totAbs = abs + auth;
+      const sug = abs >= 4 || totAbs >= 8 ? 1 : abs >= 2 || totAbs >= 4 ? 2 : totAbs === 0 ? 4 : 3;
+      hints.responsibility = { suggested: sug, note: `Attendance sheet: ${totAbs} absence(s)` };
+    }
+  }
+
+  // 3. Self-expression (Art / Music / Drama marks)
+  const artRows = rows.filter((r) => /\b(art|music|drama|band|choir|design)\b/i.test(String(r.f.Subject || "")) && !blank(r.f.Score));
+  if (artRows.length) {
+    const avg = artRows.reduce((s, r) => s + Number(r.f.Score), 0) / artRows.length;
+    hints.self_expression = { note: `${artRows.map((r) => `${r.f.Subject} ${r.f.Score}%`).join(", ")} (avg ${Math.round(avg)}%)` };
+  }
+
+  // 4. Wisdom (PE marks)
+  const peRows = rows.filter((r) => /\b(pe|physical\s*ed|sport)\b/i.test(String(r.f.Subject || "")) && !blank(r.f.Score));
+  if (peRows.length) {
+    hints.wisdom = { note: peRows.map((r) => `${r.f.Subject} ${r.f.Score}%`).join(", ") };
+  }
+
+  // 5. Holistic Education (Awards / Events count)
+  const awCount = (S.awards || []).filter((a) => a.f.StudentID === sid).length;
+  if (awCount) {
+    hints.holistic = { note: `${awCount} award${awCount === 1 ? "" : "s"} recorded this semester` };
+  }
+
+  return hints;
+}
+
+async function cvSaveBobae(st, enteredBy, p1, p2) {
+  const cur = cvRecordOf(st.Title);
+  const payload = {
+    kind: "cv_bobae",
+    p1: {
+      cv: p1.cv || "",
+      goal: String(p1.goal || "").trim().slice(0, 180),
+      checks: { m1: Boolean(p1.checks?.m1), m2: Boolean(p1.checks?.m2) },
+    },
+    p2: {
+      cv: p2.cv || "",
+      goal: String(p2.goal || "").trim().slice(0, 180),
+      checks: { m3: Boolean(p2.checks?.m3), m4: Boolean(p2.checks?.m4) },
+    },
+    advisor: cur.advisor.updatedAt ? cur.advisor : null,
+  };
+  const label1 = cvByKey(payload.p1.cv)?.name || "";
+  const label2 = cvByKey(payload.p2.cv)?.name || "";
+  const summary = [label1 ? `Pre-Mid: ${label1}` : "", label2 ? `Post-Mid: ${label2}` : ""].filter(Boolean).join(" · ") || "Core Value focus";
+  return sgPatchOrPostGoal(st, CV_BOBAE_KEY, enteredBy, {
+    TargetScore: null,
+    Goal: summary.slice(0, PD().goalMax),
+    ActionPlan: [payload.p1.goal, payload.p2.goal].filter(Boolean).join(" | ").slice(0, PD().planMax),
+  }, payload);
+}
+
+async function cvSaveAdvisor(st, ratings, monthly, note) {
+  const cur = cvRecordOf(st.Title);
+  const advBlock = {
+    ratings: {
+      responsibility: Number(ratings.responsibility) || 0,
+      respect: Number(ratings.respect) || 0,
+      self_expression: Number(ratings.self_expression) || 0,
+      holistic: Number(ratings.holistic) || 0,
+      wisdom: Number(ratings.wisdom) || 0,
+    },
+    monthly: {
+      resp: [Boolean(monthly?.resp?.[0]), Boolean(monthly?.resp?.[1]), Boolean(monthly?.resp?.[2]), Boolean(monthly?.resp?.[3])],
+      respect: [Boolean(monthly?.respect?.[0]), Boolean(monthly?.respect?.[1]), Boolean(monthly?.respect?.[2]), Boolean(monthly?.respect?.[3])],
+    },
+    note: String(note || "").trim().slice(0, 220),
+    by: S.meName || S.me || "Advisor",
+    updatedAt: new Date().toISOString(),
+  };
+  const summary = CV_LIST.map((c) => `${c.short} ${advBlock.ratings[c.key] || "–"}`).join(" · ");
+  // If the Bobae already created __CORE_VALUE_BOBAE__, patch that row so they can read Advisor ratings too!
+  if (cur.bRow) {
+    const existingObj = cvParseRowJson(cur.bRow) || {};
+    const nextMeta = { ...existingObj, kind: "cv_bobae", advisor: advBlock };
+    return sgPatchOrPostGoal(st, CV_BOBAE_KEY, cur.bRow.f.EnteredBy || "Bobae", {
+      TargetScore: null,
+      Goal: cur.bRow.f.Goal || summary,
+      ActionPlan: sgStripFallback(cur.bRow.f.ActionPlan || ""),
+      TeacherFeedback: advBlock.note || summary,
+    }, nextMeta);
+  }
+  // Otherwise store on __CORE_VALUE_ADVISOR__ so we never block the Bobae from creating their own row later
+  return sgPatchOrPostGoal(st, CV_ADV_KEY, "Advisor: " + (S.meName || S.me), {
+    TargetScore: null,
+    Goal: summary,
+    ActionPlan: advBlock.note || "",
+    TeacherFeedback: advBlock.note || "",
+  }, { kind: "cv_advisor", advisor: advBlock });
+}
+
+function cvRubricDetailsHtml() {
+  return `<details class="small" style="margin-top:10px">
+    <summary style="cursor:pointer;font-weight:600">Core Values Evaluation Rubric (1–4)</summary>
+    <div class="table-wrap" style="margin-top:8px">
+      <table>
+        <thead><tr><th>Core Value</th><th>1 · Beginning</th><th>2 · Developing</th><th>3 · Proficient</th><th>4 · Advanced</th></tr></thead>
+        <tbody>
+          ${CV_LIST.map((c) => `<tr>
+            <td><b>${esc(c.name)}</b><div class="muted">${esc(c.area)}</div></td>
+            ${c.rubric.map((txt) => `<td>${esc(txt)}</td>`).join("")}
+          </tr>`).join("")}
+        </tbody>
+      </table>
+    </div>
+  </details>`;
+}
+
+// ── Bobae (and G1–G5 Advisor-entry) Core Value Focus Card ────
+function cvBobaeCardHtml(st, who) {
+  cvEnsureStyles();
+  const rec = cvRecordOf(st.Title);
+  const months = cvSemesterMonths();
+  const isPostMid = !isMidterm();
+  const advRated = CV_LIST.some((c) => rec.advisor.ratings[c.key] > 0);
+  const renderStarters = (cvKey, part) => {
+    const cv = cvByKey(cvKey);
+    if (!cv) return "";
+    return `<div class="cv-chips">${cv.starters.map((txt) => `<button type="button" class="cv-chip" data-cv-chip="${part}" data-cv-txt="${esc(txt)}">+ ${esc(txt)}</button>`).join("")}</div>`;
+  };
+  return `
+    <section class="card cv-card" data-cv-bobae="${esc(st.Title)}">
+      <div class="row" style="justify-content:space-between;align-items:center">
+        <div>
+          <h3 style="margin:0">Core Values Focus</h3>
+          <p class="small muted" style="margin:2px 0 0">Pick <b>1 Core Value</b> to focus on before Midterm, and a <b>2nd Core Value</b> after Midterm. Your advisor rates all 5 Core Values each semester.</p>
+        </div>
+        <div class="row" style="gap:8px;align-items:center">
+          <span class="small muted" data-cv-state></span>
+          <button type="button" class="btn primary small" data-cv-save>Save Core Values</button>
+        </div>
+      </div>
+
+      <div class="cv-halves">
+        <div class="cv-half">
+          <div class="cv-half-head">
+            <b>Part 1 · Start to Midterm</b>
+            <span class="small muted">${esc(months[0])} – ${esc(months[1])}</span>
+          </div>
+          <label><span>Focus Core Value #1</span>
+            <select data-cv-sel="p1">
+              <option value="">— Choose 1 Core Value —</option>
+              ${CV_LIST.map((c) => `<option value="${c.key}" ${rec.p1.cv === c.key ? "selected" : ""}>${esc(c.name)} (${esc(c.area)})</option>`).join("")}
+            </select>
+          </label>
+          <label style="margin-top:8px"><span>My 1-sentence commitment</span>
+            <input type="text" maxlength="180" data-cv-goal="p1" value="${esc(rec.p1.goal)}" placeholder="e.g. I will arrive on time and stay focused every day">
+          </label>
+          <div data-cv-chips-wrap="p1">${renderStarters(rec.p1.cv, "p1")}</div>
+          <div class="cv-checks">
+            <span>Monthly self check-in:</span>
+            <label><input type="checkbox" data-cv-chk="m1" ${rec.p1.checks.m1 ? "checked" : ""}> ${esc(months[0])} on track</label>
+            <label><input type="checkbox" data-cv-chk="m2" ${rec.p1.checks.m2 ? "checked" : ""}> ${esc(months[1])} on track</label>
+          </div>
+        </div>
+
+        <div class="cv-half">
+          <div class="cv-half-head">
+            <b>Part 2 · Midterm to Final</b>
+            <span class="small muted">${esc(months[2])} – ${esc(months[3])}${!isPostMid ? " · Optional until Midterm" : ""}</span>
+          </div>
+          <label><span>Focus Core Value #2</span>
+            <select data-cv-sel="p2">
+              <option value="">— Choose a 2nd Core Value —</option>
+              ${CV_LIST.map((c) => `<option value="${c.key}" ${rec.p2.cv === c.key ? "selected" : ""}>${esc(c.name)} (${esc(c.area)})</option>`).join("")}
+            </select>
+          </label>
+          <div class="small" style="color:var(--warn);margin-top:4px" data-cv-same-warn ${rec.p1.cv && rec.p2.cv && rec.p1.cv === rec.p2.cv ? "" : "hidden"}>Tip: Try choosing a different Core Value for Part 2 so you grow in two areas this semester.</div>
+          <label style="margin-top:8px"><span>My 1-sentence commitment</span>
+            <input type="text" maxlength="180" data-cv-goal="p2" value="${esc(rec.p2.goal)}" placeholder="e.g. I will join two school events and encourage classmates">
+          </label>
+          <div data-cv-chips-wrap="p2">${renderStarters(rec.p2.cv, "p2")}</div>
+          <div class="cv-checks">
+            <span>Monthly self check-in:</span>
+            <label><input type="checkbox" data-cv-chk="m3" ${rec.p2.checks.m3 ? "checked" : ""}> ${esc(months[2])} on track</label>
+            <label><input type="checkbox" data-cv-chk="m4" ${rec.p2.checks.m4 ? "checked" : ""}> ${esc(months[3])} on track</label>
+          </div>
+        </div>
+      </div>
+
+      ${advRated ? `
+        <div style="margin-top:12px">
+          <div class="small muted"><b>Advisor's 5 Core Value ratings</b>${rec.advisor.by ? ` · ${esc(rec.advisor.by)}` : ""}</div>
+          <div class="cv-summary-strip">
+            ${CV_LIST.map((c) => `<div class="cv-pill"><div>${esc(c.name)}</div><div class="cv-p-val">${esc(cvLevelLabel(rec.advisor.ratings[c.key]))}</div></div>`).join("")}
+          </div>
+          ${rec.advisor.note ? `<p class="small muted" style="margin:6px 0 0"><b>Advisor note:</b> ${esc(rec.advisor.note)}</p>` : ""}
+        </div>` : ""}
+      ${cvRubricDetailsHtml()}
+    </section>`;
+}
+
+function cvBindBobaeCard(root, enteredBy, onAfterChange) {
+  $$("[data-cv-bobae]", root).forEach((box) => {
+    const sid = box.dataset.cvBobae;
+    const st = S.studentMode && !S.viewAs ? S.student : (studentById(sid)?.f || S.student);
+    if (!st) return;
+
+    const refreshChips = (part) => {
+      const sel = box.querySelector(`[data-cv-sel="${part}"]`);
+      const wrap = box.querySelector(`[data-cv-chips-wrap="${part}"]`);
+      const cv = cvByKey(sel?.value);
+      if (wrap) {
+        wrap.innerHTML = cv
+          ? `<div class="cv-chips">${cv.starters.map((txt) => `<button type="button" class="cv-chip" data-cv-chip="${part}" data-cv-txt="${esc(txt)}">+ ${esc(txt)}</button>`).join("")}</div>`
+          : "";
+        wrap.querySelectorAll("[data-cv-chip]").forEach((btn) => {
+          btn.onclick = () => {
+            const inp = box.querySelector(`[data-cv-goal="${part}"]`);
+            if (inp) { inp.value = btn.dataset.cvTxt || ""; inp.focus(); }
+          };
+        });
+      }
+      const s1 = box.querySelector('[data-cv-sel="p1"]')?.value || "";
+      const s2 = box.querySelector('[data-cv-sel="p2"]')?.value || "";
+      const warn = box.querySelector("[data-cv-same-warn]");
+      if (warn) warn.hidden = !(s1 && s2 && s1 === s2);
+    };
+
+    ["p1", "p2"].forEach((part) => {
+      const sel = box.querySelector(`[data-cv-sel="${part}"]`);
+      if (sel) sel.onchange = () => refreshChips(part);
+      box.querySelectorAll(`[data-cv-chip="${part}"]`).forEach((btn) => {
+        btn.onclick = () => {
+          const inp = box.querySelector(`[data-cv-goal="${part}"]`);
+          if (inp) { inp.value = btn.dataset.cvTxt || ""; inp.focus(); }
+        };
+      });
+    });
+
+    const saveBtn = box.querySelector("[data-cv-save]");
+    const stEl = box.querySelector("[data-cv-state]");
+    if (saveBtn) {
+      saveBtn.onclick = async () => {
+        const p1 = {
+          cv: box.querySelector('[data-cv-sel="p1"]')?.value || "",
+          goal: box.querySelector('[data-cv-goal="p1"]')?.value || "",
+          checks: {
+            m1: Boolean(box.querySelector('[data-cv-chk="m1"]')?.checked),
+            m2: Boolean(box.querySelector('[data-cv-chk="m2"]')?.checked),
+          },
+        };
+        const p2 = {
+          cv: box.querySelector('[data-cv-sel="p2"]')?.value || "",
+          goal: box.querySelector('[data-cv-goal="p2"]')?.value || "",
+          checks: {
+            m3: Boolean(box.querySelector('[data-cv-chk="m3"]')?.checked),
+            m4: Boolean(box.querySelector('[data-cv-chk="m4"]')?.checked),
+          },
+        };
+        if (!p1.cv && !p2.cv) {
+          if (stEl) { stEl.style.color = "var(--warn)"; stEl.textContent = "Pick at least Part 1 Core Value first."; }
+          return;
+        }
+        saveBtn.disabled = true;
+        if (stEl) { stEl.style.color = ""; stEl.textContent = "Saving…"; }
+        try {
+          await cvSaveBobae(st, enteredBy, p1, p2);
+          if (stEl) { stEl.style.color = "var(--ok)"; stEl.textContent = "Saved ✓"; }
+          if (onAfterChange) onAfterChange();
+        } catch (e) {
+          if (stEl) { stEl.style.color = "var(--bad)"; stEl.textContent = e.message || "Not saved"; }
+          saveBtn.disabled = false;
+        }
+      };
+    }
+  });
+}
+
+// ── Advisor & Leadership Panel: All 5 Core Values (1–4) + Light Monthly Ticks ──
+function cvAdvisorPanelHtml(grade, roster, editable) {
+  if (!grade || !roster || !roster.length) return "";
+  cvEnsureStyles();
+  const months = cvSemesterMonths();
+  const ratedCount = roster.filter((s) => {
+    const r = cvRecordOf(s.f.Title).advisor.ratings;
+    return CV_LIST.every((c) => r[c.key] > 0);
+  }).length;
+  const focusCount = roster.filter((s) => {
+    const rec = cvRecordOf(s.f.Title);
+    return Boolean(rec.p1.cv || rec.p2.cv);
+  }).length;
+
+  return `
+    <details class="card cv-card" id="cvAdvPanel" open>
+      <summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <span><b>Core Values — ${esc(grade)} (Advisor 5-Value Ratings)</b> <span class="small muted" style="margin-left:8px">${focusCount}/${roster.length} bobae focus set · ${ratedCount}/${roster.length} rated</span></span>
+      </summary>
+      <div style="margin-top:10px">
+        <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
+          <p class="small muted" style="margin:0">Each bobae chooses <b>1 Core Value</b> before Midterm and <b>1</b> after Midterm. Class advisors rate all <b>5 Core Values (1–4)</b> once per term — <b>Respect</b> auto-suggests from all subject Behaviour scores &amp; cards.</p>
+          ${editable ? `<div class="row" style="gap:6px;align-items:center">
+            <button type="button" class="btn small" id="cvAutoFillBtn" title="Pre-fill blank Respect ratings using the average of all subjects' Behaviour scores and PDE cards">Auto-fill Respect from Behaviour</button>
+            <button type="button" class="btn primary small" id="cvAdvSaveAll" disabled>Save Core Values</button>
+            <span class="small muted" id="cvAdvState"></span>
+          </div>` : ""}
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Bobae &amp; Focus CVs</th>
+                ${CV_LIST.map((c) => `<th title="${esc(c.name)} (${esc(c.area)})">${esc(c.short)}<div class="small muted" style="font-weight:400">${esc(c.area.split(" ")[0])}</div></th>`).join("")}
+                <th title="Optional light monthly check-in ticks (Responsibility & Respect)">Monthly (${esc(months[0])}–${esc(months[3])})</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${roster.map((s) => {
+                const sid = s.f.Title;
+                const rec = cvRecordOf(sid);
+                const hints = cvAutoHintsFor(sid, grade);
+                const p1Name = cvByKey(rec.p1.cv)?.short || "—";
+                const p2Name = cvByKey(rec.p2.cv)?.short || "—";
+                const focusTitle = [
+                  rec.p1.cv ? `Pre-Mid: ${cvByKey(rec.p1.cv)?.name}${rec.p1.goal ? " — " + rec.p1.goal : ""}` : "",
+                  rec.p2.cv ? `Post-Mid: ${cvByKey(rec.p2.cv)?.name}${rec.p2.goal ? " — " + rec.p2.goal : ""}` : "",
+                ].filter(Boolean).join("\n");
+                return `<tr data-cv-row="${esc(sid)}">
+                  <td class="small" title="${esc(focusTitle)}">
+                    <b>${esc(s.f.CalledName || s.f.FullName)}</b>
+                    <div class="muted">1: ${esc(p1Name)} · 2: ${esc(p2Name)}</div>
+                  </td>
+                  ${CV_LIST.map((c) => {
+                    const val = rec.advisor.ratings[c.key] || 0;
+                    const h = hints[c.key];
+                    const tip = h ? h.note : `${c.name} (${c.area})`;
+                    return `<td title="${esc(tip)}">
+                      ${editable ? `<select class="cv-adv-sel" data-cv-r="${c.key}" data-cv-sug="${h?.suggested || ""}">
+                        <option value="">${h?.suggested ? `— (${h.suggested}?)` : "—"}</option>
+                        ${CV_LEVELS.map((lv) => `<option value="${lv.v}" ${val === lv.v ? "selected" : ""}>${lv.short}</option>`).join("")}
+                      </select>` : `<span class="small">${val ? esc(cvLevelLabel(val)) : "–"}</span>`}
+                    </td>`;
+                  }).join("")}
+                  <td>
+                    <div class="cv-m-grid" title="Optional quick monthly check-in (Resp. & Respect on track)">
+                      ${months.map((m, idx) => `<label>
+                        <span>${esc(m)}</span>
+                        <input type="checkbox" data-cv-m="${idx}" ${rec.advisor.monthly.resp[idx] || rec.advisor.monthly.respect[idx] ? "checked" : ""} ${editable ? "" : "disabled"}>
+                      </label>`).join("")}
+                    </div>
+                  </td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+        ${cvRubricDetailsHtml()}
+      </div>
+    </details>`;
+}
+
+function cvBindAdvisorPanel(root, grade, roster, onAfterChange) {
+  const panel = $("#cvAdvPanel", root);
+  if (!panel) return;
+  const dirtySids = new Set();
+  const saveBtn = $("#cvAdvSaveAll", panel);
+  const stEl = $("#cvAdvState", panel);
+  const syncBtn = () => {
+    if (!saveBtn) return;
+    saveBtn.disabled = dirtySids.size === 0;
+    saveBtn.textContent = dirtySids.size ? `Save Core Values (${dirtySids.size})` : "Save Core Values";
+  };
+
+  $$("tr[data-cv-row]", panel).forEach((tr) => {
+    const sid = tr.dataset.cvRow;
+    tr.querySelectorAll("select[data-cv-r], input[data-cv-m]").forEach((el) => {
+      el.onchange = () => { dirtySids.add(sid); syncBtn(); };
+    });
+  });
+
+  const autoBtn = $("#cvAutoFillBtn", panel);
+  if (autoBtn) {
+    autoBtn.onclick = () => {
+      let filled = 0;
+      $$("tr[data-cv-row]", panel).forEach((tr) => {
+        const sid = tr.dataset.cvRow;
+        ["respect", "responsibility"].forEach((key) => {
+          const sel = tr.querySelector(`select[data-cv-r="${key}"]`);
+          if (sel && !sel.value && sel.dataset.cvSug) {
+            sel.value = sel.dataset.cvSug;
+            dirtySids.add(sid);
+            filled++;
+          }
+        });
+      });
+      syncBtn();
+      if (stEl) stEl.textContent = filled ? `Suggested ${filled} rating(s) — click Save to keep.` : "No new auto-suggestions available yet.";
+    };
+  }
+
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      const sids = [...dirtySids];
+      if (!sids.length) return;
+      saveBtn.disabled = true;
+      if (stEl) { stEl.style.color = ""; stEl.textContent = `Saving 0/${sids.length}…`; }
+      let ok = 0, fail = 0;
+      for (const sid of sids) {
+        const tr = panel.querySelector(`tr[data-cv-row="${CSS.escape(sid)}"]`);
+        const st = roster.find((s) => s.f.Title === sid)?.f;
+        if (!tr || !st) continue;
+        const ratings = {};
+        CV_LIST.forEach((c) => { ratings[c.key] = Number(tr.querySelector(`select[data-cv-r="${c.key}"]`)?.value) || 0; });
+        const mTicks = [0, 1, 2, 3].map((i) => Boolean(tr.querySelector(`input[data-cv-m="${i}"]`)?.checked));
+        try {
+          await cvSaveAdvisor(st, ratings, { resp: mTicks, respect: mTicks }, "");
+          ok++;
+          dirtySids.delete(sid);
+          if (stEl) stEl.textContent = `Saving ${ok}/${sids.length}…`;
+        } catch (_) {
+          fail++;
+        }
+      }
+      if (stEl) {
+        stEl.style.color = fail ? "var(--warn)" : "var(--ok)";
+        stEl.textContent = fail ? `Saved ${ok}, ${fail} failed.` : `Saved ${ok} bobae(s) ✓`;
+      }
+      syncBtn();
+      if (!fail && onAfterChange) onAfterChange();
+    };
+  }
+}
+

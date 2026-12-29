@@ -13,8 +13,9 @@ const TR_CREDIT_PRESETS = [0.25, 0.5, 1, 2];
 const TR = {
   loaded: false,
   loading: null,
-  liveBySid: new Map(),   // sid -> [{ g, year, s, course, mark, source: "live" }]
-  historyItems: [],       // raw SharePoint items from Transcript History
+  liveBySid: new Map(),      // sid -> [{ g, year, s, course, mark, source: "live" }]
+  liveNoExamBySid: new Map(), // sid -> Set("grade|course") flagged by subject teachers in Marks G10–G12
+  historyItems: [],          // raw SharePoint items from Transcript History
   infoBySid: new Map(),   // sid -> raw SharePoint item from Transcript Info
   configItem: null,       // reserved _CONFIG_ item from Transcript Info
   savedCfg: null,         // parsed JSON from _CONFIG_.Attendance
@@ -30,9 +31,18 @@ const TR = {
   editKey: "",            // `${studentId}|${editGrade}`
   pasteOpen: false,
   pasteText: "",
+  pasteSem: "auto",       // "auto" | "1" | "2"
+  pasteSourceFile: "",
+  pasteFocus: false,
   bulkMode: "pdf",        // "pdf" | "file" | "paste"
   bulkFileName: "",
   bulkPaste: "",
+  bulkPasteSid: "",
+  bulkPasteGrade: "G10",
+  bulkPasteYear: "",
+  bulkPasteSem: "1",
+  bulkPasteSourceFile: "",
+  bulkPasteFocus: false,
   bulkParsed: null,       // { valid: [], errors: [] }
   bulkBusy: false,
   tplGrade: "G12",        // "G12" | "G11" | "G10" | "ALL"
@@ -40,6 +50,7 @@ const TR = {
   pdfBusy: false,
   dateIssued: "",
   pendingOv: new Map(),   // sid -> { "grade|course": credit } unsaved override previews
+  pendingNoExam: new Map(), // sid -> Set("grade|course") unsaved superscript-1 previews
   resetArmed: false,
   guideTopic: "pdf_upload",
 };
@@ -49,7 +60,10 @@ function trDefaults() {
   const base = P().transcript || {};
   return {
     school: base.school || "WEIHAI ZHONGSHI FOREIGN SCHOOL",
+    schoolCn: base.schoolCn ?? "威海中世外籍人员子女学校",
     title: base.title || "Official High School Transcript",
+    schoolLogo: base.schoolLogo ?? "cert/wzfs-logo.png",
+    wascLogo: base.wascLogo ?? "cert/wasc-logo.png",
     address: base.address || "",
     contact: base.contact || "",
     web: base.web || "",
@@ -65,18 +79,19 @@ function trDefaults() {
     gpaMode: base.gpaMode || "linear",
     scale: (base.scale || []).map((r) => [r[0] || "", r[1] || "", r[2] || "", r[3] || "", r[4] || ""]),
     customCredits: [],
-    cambridgeBasis: base.cambridgeBasis || "school",
+    cambridgeBasis: base.cambridgeBasis || "auto",
     cambridgeNotes: {
-      school: base.cambridgeNotes?.school || "Footnote: Grades reported for IGCSE, AS, and A-Level courses reflect WZFS school-based internal assessments only and do not include external Cambridge International examination results.",
-      cambridge: base.cambridgeNotes?.cambridge || "Footnote: Grades reported for IGCSE, AS, and A-Level courses incorporate official Cambridge International examination results alongside WZFS school-based assessments.",
+      school: base.cambridgeNotes?.school || "This grade reflects internal, school-based assessment only. The student did not sit for the external Cambridge examination for this subject.",
+      cambridge: base.cambridgeNotes?.cambridge || "Grades reported for IGCSE, AS, and A-Level courses incorporate official Cambridge International examination results alongside WZFS school-based assessments.",
     },
+    mediumNote: base.mediumNote ?? "With the exception of Chinese language courses, the medium of instruction and assessment at WZFS is English.",
   };
 }
 
 function trSettings() {
   const def = trDefaults();
   const s = TR.savedCfg || {};
-  const validBasis = ["school", "cambridge", "none"];
+  const validBasis = ["auto", "school", "cambridge", "none"];
   return {
     ...def,
     registrar: {
@@ -93,22 +108,45 @@ function trSettings() {
       school: typeof s.cambridgeNotes?.school === "string" ? s.cambridgeNotes.school : def.cambridgeNotes.school,
       cambridge: typeof s.cambridgeNotes?.cambridge === "string" ? s.cambridgeNotes.cambridge : def.cambridgeNotes.cambridge,
     },
+    mediumNote: typeof s.mediumNote === "string" ? s.mediumNote : def.mediumNote,
   };
 }
 
-function trResolveCambridgeNote(cbBasis, cbNote, T0) {
-  const mode = cbBasis || T0.cambridgeBasis || "school";
-  if (mode === "none") return "";
-  if (mode === "custom") return String(cbNote || "").trim();
-  if (mode === "cambridge") return String(T0.cambridgeNotes?.cambridge || "").trim();
-  return String(T0.cambridgeNotes?.school || "").trim();
+function trResolveTranscriptNotes(cbBasis, cbNote, hasNoExam, T0) {
+  const mode = cbBasis || T0.cambridgeBasis || "auto";
+  if (mode === "none") return [];
+  const notes = [];
+  const schoolTxt = String(T0.cambridgeNotes?.school || "").trim();
+  const camTxt = String(T0.cambridgeNotes?.cambridge || "").trim();
+  const medTxt = String(T0.mediumNote || "").trim();
+  if (mode === "custom") {
+    const customTxt = String(cbNote || "").trim();
+    if (hasNoExam && schoolTxt) notes.push({ sup: "1", text: schoolTxt });
+    if (customTxt) notes.push({ sup: "", text: customTxt });
+  } else if (mode === "cambridge") {
+    if (hasNoExam && schoolTxt) notes.push({ sup: "1", text: schoolTxt });
+    if (camTxt) notes.push({ sup: "", text: camTxt });
+  } else if (mode === "school") {
+    if (schoolTxt) notes.push({ sup: hasNoExam ? "1" : "", text: schoolTxt });
+  } else {
+    // "auto": show superscript-1 note whenever any course is marked No Exam¹
+    if (hasNoExam && schoolTxt) notes.push({ sup: "1", text: schoolTxt });
+  }
+  if (medTxt) notes.push({ sup: "", text: medTxt });
+  return notes;
+}
+
+function trRenderNotesHtml(notes) {
+  if (!notes || !notes.length) return "";
+  return notes.map((n) => `<div>${n.sup ? `<sup class="tr-sup">${esc(n.sup)}</sup> ` : ""}${esc(n.text)}</div>`).join("");
 }
 
 function trCambridgeBasisLabel(mode) {
   if (mode === "cambridge") return "Includes official Cambridge exam results";
-  if (mode === "none") return "No footnote";
+  if (mode === "school") return "Always show school-based assessment note";
+  if (mode === "none") return "Hide all transcript notes";
   if (mode === "custom") return "Custom footnote";
-  return "School-based internal marks only";
+  return "Auto (Note ¹ when No Exam¹ is ticked + English medium note)";
 }
 
 function trAutoCredit(courseName, T0) {
@@ -142,6 +180,8 @@ function trParseInfo(item) {
     if (raw[n] && typeof raw[n] === "object") att[n] = raw[n];
   }
   const overrides = (raw._overrides && typeof raw._overrides === "object") ? { ...raw._overrides } : {};
+  const noExam = Array.isArray(raw._noExam) ? raw._noExam.map((x) => String(x || "").trim()).filter(Boolean) : [];
+  const noExamOff = Array.isArray(raw._noExamOff) ? raw._noExamOff.map((x) => String(x || "").trim()).filter(Boolean) : [];
   const cbBasis = typeof raw._cbBasis === "string" ? raw._cbBasis : "";
   const cbNote = typeof raw._cbNote === "string" ? raw._cbNote : "";
   return {
@@ -149,13 +189,15 @@ function trParseInfo(item) {
     grad: item?.f?.GraduationDate || "",
     att,
     overrides,
+    noExam,
+    noExamOff,
     cbBasis,
     cbNote,
     item: item || null,
   };
 }
 
-function trSerializeInfoPayload(att, overrides, cbBasis, cbNote) {
+function trSerializeInfoPayload(att, overrides, cbBasis, cbNote, noExam, noExamOff) {
   const out = {};
   for (const n of [9, 10, 11, 12]) {
     const row = att[n];
@@ -185,7 +227,11 @@ function trSerializeInfoPayload(att, overrides, cbBasis, cbNote) {
     if (Number.isFinite(num) && num > 0) cleanOv[k] = num;
   }
   if (Object.keys(cleanOv).length) out._overrides = cleanOv;
-  if (cbBasis && ["school", "cambridge", "custom", "none"].includes(cbBasis)) out._cbBasis = cbBasis;
+  const cleanNoExam = [...new Set((Array.isArray(noExam) ? noExam : [...(noExam || [])]).map((x) => String(x || "").trim()).filter(Boolean))];
+  if (cleanNoExam.length) out._noExam = cleanNoExam;
+  const cleanNoExamOff = [...new Set((Array.isArray(noExamOff) ? noExamOff : [...(noExamOff || [])]).map((x) => String(x || "").trim()).filter(Boolean))];
+  if (cleanNoExamOff.length) out._noExamOff = cleanNoExamOff;
+  if (cbBasis && ["auto", "school", "cambridge", "custom", "none"].includes(cbBasis)) out._cbBasis = cbBasis;
   if (cbBasis === "custom" && String(cbNote || "").trim()) out._cbNote = String(cbNote).trim();
   return JSON.stringify(out);
 }
@@ -418,6 +464,7 @@ async function ensureTranscriptData(force = false) {
       }
     }
     TR.liveBySid = new Map();
+    TR.liveNoExamBySid = new Map();
     for (const { g, items } of liveLists) {
       const gNum = trGradeNum(g);
       for (const r of items) {
@@ -425,17 +472,23 @@ async function ensureTranscriptData(force = false) {
         const sem = trSem(r.f.Semester);
         const sid = r.f.StudentID;
         if (!sid || !sem || !gNum) continue;
+        const courseName = subjectDisplay(r.f);
         const arr = TR.liveBySid.get(sid) || [];
         arr.push({
           g: gNum,
           year: r.f.AcademicYear || "",
           s: sem,
-          course: subjectDisplay(r.f),
+          course: courseName,
           mark: Number(r.f.Score),
           credits: null,
           source: "live",
         });
         TR.liveBySid.set(sid, arr);
+        if (r.f.NoCambridgeExam === true) {
+          const set = TR.liveNoExamBySid.get(sid) || new Set();
+          set.add(trOverrideKey(gNum, courseName));
+          TR.liveNoExamBySid.set(sid, set);
+        }
       }
     }
     TR.loaded = true;
@@ -700,7 +753,7 @@ function loadEditorRowsFor(sid, gNum, gradeLabel) {
     if (sem === 2) { row.s2 = blank(r.f.Mark) ? "" : String(r.f.Mark); row.id2 = r.id; }
   }
   TR.editKey = key;
-  TR.editYear = foundYear || trSuggestYear(gradeLabel, gNum);
+  TR.editYear = foundYear || (TR.pasteSourceFile && TR.editYear ? TR.editYear : trSuggestYear(gradeLabel, gNum));
   TR.editRows = [...byCourse.values()];
   TR.editDirty = false;
 }
@@ -725,8 +778,18 @@ function trCourseSuggestions() {
   return [...set].sort((a, b) => a.localeCompare(b));
 }
 
-function trParseQuickPaste(text) {
-  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+// Reject Awards, Service Points, Attendance, Remarks, and header/placeholder lines from Subject I / II extraction
+function trIsNonSubjectLine(rawName) {
+  const s = String(rawName || "").replace(/\s+/g, " ").trim();
+  if (!s || s.length < 2 || /^\d+(?:\.\d+)?%?$/.test(s)) return true;
+  if (/nothing\s+follows|^x+\s*nothing|^[-–—=_•·*]+$/i.test(s)) return true;
+  if (/^(?:subject\s*(?:i{1,2}|1|2)?|course|class|score|mark|grade|behaviou?r|credit|credits|s1|s2|fall|spring|semester|term|total|average|gpa|rank|attendance|days\s+present|present|absent|authorized|unauthorized|tardy|late|advisor|comment|remark|remarks|awards?|honou?rs?|service\s*points?|certificate|grading\s+scale|key\s+to\s+behaviou?r|weihai\s+zhongshi|report\s+card|school\s+year|name|date|department|grading\s+period)$/i.test(s)) return true;
+  if (/\b(award|awards|certificate\s+of|with\s+(?:high\s+)?honou?rs?|honou?r\s+roll|distinction|high\s+achievement|service\s*points?|parental\s+involvement|green\s*cards?|yellow\s*cards?|english\s+token|most\s+improved|best\s+(?:in|ppt|design|speaker|essay|project)\b|top\s+student|outstanding\s+student|excellent\s+behaviou?r|core\s+value|poetry\s+reading|contest|competition|tournament|olympiad|(?:first|second|third|1st|2nd|3rd)\s+place|korean\s+consulate|chamber\s+of\s+commerce|unification\s+advisory|chairman\s+of\s+the\s+board|principal'?s\s+award|president\s+of\s+the\s+parent|teacher\s+assistant|library\s+helper|class\s+helper|event\s+helper|school\s+service|student\s+council|class\s+officer|house\s+captain|peer\s+tutor|ambassador|prefect|zip\s*[-–]|co-?advisor|days?\s+(?:present|attended)|attendance|authorized\s+absen|unauthorized\s+absen|total\s+(?:school\s+)?days|advisor'?s?\s+signature|official\s+seal)\b|[-–]\s*(?:bronze|silver|gold|platinum)\b/i.test(s)) return true;
+  return false;
+}
+
+function trParseQuickPaste(text, targetSem = "auto") {
+  const rawLines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const parsed = [];
   const skipped = [];
   const parseMark = (v) => {
@@ -735,12 +798,49 @@ function trParseQuickPaste(text) {
     const n = Number(s.replace(/%$/, ""));
     return Number.isFinite(n) && n >= 0 && n <= 100 ? String(n) : null;
   };
-  for (const line of lines) {
-    const cols = line.includes("\t") ? line.split("\t").map((x) => x.trim()) : line.split(/\s{2,}|,/).map((x) => x.trim());
+  const isBehaviourVal = (v) => /^[1-4]$/.test(String(v ?? "").trim());
+  const routeSingleMark = (m) => (targetSem === "2" ? { s1: "", s2: m } : { s1: m, s2: "" });
+
+  // Stop scanning if the user accidentally copied past Subject II into Page 2 Awards / Service Points
+  const stopRe = /^(?:awards?(?:\s*&|\s+and)?\s*(?:honou?rs?|recognition)?|service\s*points?|advisor'?s?\s*(?:comment|remark)|grading\s+scale|attendance\s+record|key\s+to\s+behaviou?r)\b/i;
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    if (stopRe.test(line)) break;
+    if (trIsNonSubjectLine(line)) continue;
+
+    // 1. Tab / comma / multi-space separated columns
+    let cols = line.includes("\t")
+      ? line.split("\t").map((x) => x.trim()).filter((x) => x !== "")
+      : line.split(/\s{2,}|,/).map((x) => x.trim()).filter((x) => x !== "");
+
+    // 2. Single-space PDF copy fallback: e.g. "IGCSE Mathematics 89 1" or "A2 Biology 99"
+    if (cols.length === 1) {
+      const mPdf2 = /^(.+?)\s+(\d{1,3}(?:\.\d+)?%?)\s+([1-4])$/.exec(line);
+      const mPdfBoth = /^(.+?)\s+(\d{1,3}(?:\.\d+)?%?)\s+(\d{1,3}(?:\.\d+)?%?)$/.exec(line);
+      const mPdf1 = /^(.+?)\s+(\d{1,3}(?:\.\d+)?%?)$/.exec(line);
+      if (mPdf2) cols = [mPdf2[1].trim(), mPdf2[2], mPdf2[3]];
+      else if (mPdfBoth) cols = [mPdfBoth[1].trim(), mPdfBoth[2], mPdfBoth[3]];
+      else if (mPdf1) cols = [mPdf1[1].trim(), mPdf1[2]];
+      else if (i + 1 < rawLines.length) {
+        // 3. Vertical PDF copy fallback: Course on line i, Score on line i+1, optional Behaviour (1-4) on line i+2
+        const nextMark = parseMark(rawLines[i + 1]);
+        if (nextMark !== null && nextMark !== "" && Number(nextMark) > 4) {
+          const course = line;
+          let step = 1;
+          if (i + 2 < rawLines.length && isBehaviourVal(rawLines[i + 2])) step = 2;
+          const routed = routeSingleMark(nextMark);
+          parsed.push({ course, credits: "", s1: routed.s1, s2: routed.s2 });
+          i += step;
+          continue;
+        }
+      }
+    }
+
     if (cols.length < 2) { skipped.push(line); continue; }
-    if (/^(subject|course|class)$/i.test(cols[0])) continue;
     const course = cols[0];
-    if (!course) { skipped.push(line); continue; }
+    if (trIsNonSubjectLine(course)) { skipped.push(line); continue; }
+
     let credits = "", s1 = "", s2 = "";
     if (cols.length >= 4) {
       // Course | Credit | S1 | S2
@@ -753,16 +853,22 @@ function trParseQuickPaste(text) {
         skipped.push(line); continue;
       }
     } else if (cols.length === 3) {
-      // Course | S1 | S2
       const m1 = parseMark(cols[1]);
       const m2 = parseMark(cols[2]);
       if (m1 === null || m2 === null) { skipped.push(line); continue; }
-      s1 = m1; s2 = m2;
+      // Key PDF fix: if pasting from a Report Card PDF, col 2 is Score (e.g. 88) and col 3 is Behaviour (1-4) — NOT S2 = 1%!
+      if ((targetSem === "1" || targetSem === "2") || (m1 !== "" && Number(m1) >= 20 && isBehaviourVal(cols[2]))) {
+        const routed = routeSingleMark(m1);
+        s1 = routed.s1; s2 = routed.s2;
+      } else {
+        s1 = m1; s2 = m2;
+      }
     } else {
-      // Course | S1
+      // Course | Mark (single semester)
       const m1 = parseMark(cols[1]);
       if (m1 === null) { skipped.push(line); continue; }
-      s1 = m1;
+      const routed = routeSingleMark(m1);
+      s1 = routed.s1; s2 = routed.s2;
     }
     if (s1 === "" && s2 === "") { skipped.push(line); continue; }
     parsed.push({ course, credits, s1, s2 });
@@ -792,6 +898,10 @@ function renderTrStudent(body, main) {
   loadEditorRowsFor(sid, TR.editGrade, g);
   const info = trParseInfo(TR.infoBySid.get(sid));
   const activeOverrides = TR.pendingOv.has(sid) ? { ...TR.pendingOv.get(sid) } : { ...info.overrides };
+  const teacherNoExam = TR.liveNoExamBySid.get(sid) || new Set();
+  const baseNoExam = new Set([...teacherNoExam, ...(info.noExam || [])]);
+  for (const offKey of (info.noExamOff || [])) baseNoExam.delete(offKey);
+  const activeNoExam = TR.pendingNoExam.has(sid) ? new Set(TR.pendingNoExam.get(sid)) : baseNoExam;
   const rows = trStudentRows(sid);
   const tr = buildTranscriptStudio(rows, T0, activeOverrides);
   const grs = [9, 10, 11, 12].filter((n) => tr[n]);
@@ -832,14 +942,18 @@ function renderTrStudent(body, main) {
     </div>`;
   };
 
-  // All courses across grades for quick credit override (including live Marks G... courses!)
+  // All courses across grades for quick credit override & superscript-1 (No Exam) toggle
   const allCoursesFlat = grs.flatMap((n) => tr[n].courses.map((c) => ({ g: n, c })));
+  const hasAnyNoExam = allCoursesFlat.some(({ g: gn, c }) => activeNoExam.has(trOverrideKey(gn, c.name)));
 
   const block = (n) => {
     const b = tr[n];
     return `<div class="tr-blk"><div class="tr-gh"><b>Grade ${n}</b><span>Year ${esc(b.year || "")}</span></div>
       <table class="tr-t"><thead><tr><th>Subject</th><th>Credit</th><th>S1</th><th>S2</th></tr></thead><tbody>
-      ${b.courses.map((c) => `<tr><td>${esc(c.label)}</td><td>${trFormatCredit(c.credit)}</td><td>${c.s1 === null ? "N/A" : Math.round(c.s1)}</td><td>${c.s2 === null ? "N/A" : Math.round(c.s2)}</td></tr>`).join("")}
+      ${b.courses.map((c) => {
+        const sup1 = activeNoExam.has(trOverrideKey(n, c.name)) ? `<sup class="tr-sup">1</sup>` : "";
+        return `<tr><td>${esc(c.label)}${sup1}</td><td>${trFormatCredit(c.credit)}</td><td>${c.s1 === null ? "N/A" : Math.round(c.s1)}</td><td>${c.s2 === null ? "N/A" : Math.round(c.s2)}</td></tr>`;
+      }).join("")}
       <tr><td colspan="4" class="tr-nf">xx nothing follows xx</td></tr>
       <tr class="tr-tot"><td colspan="2">Totals:</td><td>${one(b.avg[0])}</td><td>${one(b.avg[1])}</td></tr></tbody></table></div>`;
   };
@@ -847,7 +961,8 @@ function renderTrStudent(body, main) {
   const dob = String(st.DOB || "").slice(0, 10).replace(/-/g, "/");
   const dateIso = /^\d{4}-\d{2}-\d{2}$/.test(TR.dateIssued || "") ? TR.dateIssued : trTodayIso();
   const datePrinted = trFormatIssueDate(dateIso);
-  const activeCbNote = trResolveCambridgeNote(info.cbBasis, info.cbNote, T0);
+  const activeNotes = trResolveTranscriptNotes(info.cbBasis, info.cbNote, hasAnyNoExam, T0);
+  const activeNotesHtml = trRenderNotesHtml(activeNotes);
 
   body.innerHTML = `
     <datalist id="trCourseList">${courseSuggestions.map((c) => `<option value="${esc(c)}"></option>`).join("")}</datalist>
@@ -890,7 +1005,7 @@ function renderTrStudent(body, main) {
           <input id="trEdYear" type="text" placeholder="e.g. 2024-25" value="${esc(TR.editYear)}">
         </label>
         <div class="tr-actions-bar" style="margin-left:auto">
-          <button type="button" class="btn" id="trTogglePaste">${TR.pasteOpen ? "Hide Paste Box" : "Paste from Excel"}</button>
+          <button type="button" class="btn" id="trTogglePaste">${TR.pasteOpen ? "Hide Paste Box" : "Paste from PDF / Excel"}</button>
           <button type="button" class="btn" id="trAddRow">+ Add course</button>
           <button type="button" class="btn primary" id="trSaveHist" ${!S.lists[L.history] ? "disabled" : ""}>${TR.editDirty ? "Save Grade " + TR.editGrade + " *" : "Save Grade " + TR.editGrade}</button>
         </div>
@@ -899,14 +1014,25 @@ function renderTrStudent(body, main) {
       ${liveInEditGrade.length ? notice("info", `Grade ${TR.editGrade} already has <b>${new Set(liveInEditGrade.map((r) => r.course)).size} live Final subject(s)</b> from SharePoint Marks lists. Only add rows here for courses not already in live marks.`) : ""}
 
       ${TR.pasteOpen ? `
-        <div class="tr-paste-box">
-          <p class="small" style="margin:0 0 6px"><b>Paste rows copied from Excel</b> — one course per line: <code>Course [Tab] S1 [Tab] S2</code> or <code>Course [Tab] Credit [Tab] S1 [Tab] S2</code>. Use <code>N/A</code> or leave blank for a semester without a mark.</p>
-          <textarea id="trPasteArea" placeholder="IGCSE Mathematics\t88\t91&#10;AS Global Perspectives\t85\t87&#10;Art\t1\t92\t94">${esc(TR.pasteText)}</textarea>
+        <div class="tr-paste-box" id="trPasteBox">
+          ${TR.pasteSourceFile ? `<div class="notice info small" style="margin:0 0 8px"><b>From PDF:</b> ${esc(TR.pasteSourceFile)} · Highlight <b>Subject I &amp; II</b> in the PDF, press <b>Ctrl+C</b>, and paste below. Behaviour scores (1–4) and Awards are ignored automatically.</div>` : ""}
+          <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
+            <p class="small" style="margin:0"><b>Paste from Report Card PDF or Excel</b> — accepts <code>Course  Score  Behaviour</code> (PDF), <code>Course [Tab] S1 [Tab] S2</code> (Excel), or one cell per line.</p>
+            <label style="display:inline-flex;flex-direction:row;align-items:center;gap:6px;margin:0;white-space:nowrap">
+              <span class="small muted">Put single-semester marks in:</span>
+              <select id="trPasteSem" style="width:auto;padding:4px 8px">
+                <option value="1" ${TR.pasteSem === "1" ? "selected" : ""}>Fall (S1)</option>
+                <option value="2" ${TR.pasteSem === "2" ? "selected" : ""}>Spring (S2)</option>
+                <option value="auto" ${TR.pasteSem === "auto" ? "selected" : ""}>Both S1 &amp; S2 (Excel)</option>
+              </select>
+            </label>
+          </div>
+          <textarea id="trPasteArea" placeholder="IGCSE Mathematics  88  1&#10;AS Global Perspectives  85  1&#10;PE  95  1">${esc(TR.pasteText)}</textarea>
           <div class="tr-actions-bar" style="margin-top:8px">
             <button type="button" class="btn primary" id="trApplyPaste">Apply pasted rows to Grade ${TR.editGrade}</button>
             <button type="button" class="btn" id="trClearPaste">Clear</button>
+            <span id="trPasteMsg" class="small muted"></span>
           </div>
-          <div id="trPasteMsg" class="small muted" style="margin-top:6px"></div>
         </div>` : ""}
 
       <div class="table-wrap" style="margin-top:10px">
@@ -954,13 +1080,14 @@ function renderTrStudent(body, main) {
             </table>
           </div>
           <div style="margin-top:10px">
-            <label><span>IGCSE / AS / A-Level marks footnote</span>
+            <label><span>Transcript notes (below Grading Scale)</span>
               <select id="trCbBasis">
                 <option value="" ${!info.cbBasis ? "selected" : ""}>School default (${esc(trCambridgeBasisLabel(T0.cambridgeBasis))})</option>
-                <option value="school" ${info.cbBasis === "school" ? "selected" : ""}>School-based internal marks only</option>
-                <option value="cambridge" ${info.cbBasis === "cambridge" ? "selected" : ""}>Includes official Cambridge exam results</option>
-                <option value="custom" ${info.cbBasis === "custom" ? "selected" : ""}>Custom footnote for this bobae…</option>
-                <option value="none" ${info.cbBasis === "none" ? "selected" : ""}>Hide footnote on this transcript</option>
+                <option value="auto" ${info.cbBasis === "auto" ? "selected" : ""}>Auto (Note ¹ when No Exam¹ is ticked + English medium)</option>
+                <option value="school" ${info.cbBasis === "school" ? "selected" : ""}>Always show school-based assessment note + English medium</option>
+                <option value="cambridge" ${info.cbBasis === "cambridge" ? "selected" : ""}>Includes official Cambridge exam results + English medium</option>
+                <option value="custom" ${info.cbBasis === "custom" ? "selected" : ""}>Custom note for this bobae…</option>
+                <option value="none" ${info.cbBasis === "none" ? "selected" : ""}>Hide notes on this transcript</option>
               </select>
             </label>
             <div id="trCbCustomWrap" style="margin-top:6px" ${info.cbBasis === "custom" ? "" : "hidden"}>
@@ -970,11 +1097,20 @@ function renderTrStudent(body, main) {
         </div>
 
         <div>
-          <p class="small muted" style="margin:0 0 6px"><b>Course credits & overrides</b> — auto-filled from Ryan's Criteria. Switch <b>Art / Music</b> to <b>1 (Major)</b> or assign credits to custom/live courses here.</p>
+          <p class="small muted" style="margin:0 0 6px"><b>Course credits, overrides &amp; Cambridge No-Exam<sup>1</sup></b> — tick <b>No Exam¹</b> on any Cambridge course where the bobae did not sit the external exam (prints superscript <b>¹</b> and its footnote).</p>
+          ${(() => {
+            const badHist = TR.historyItems.filter((r) => r.f.StudentID === sid && trIsNonSubjectLine(r.f.Course));
+            if (!badHist.length) return "";
+            const uniqNames = [...new Set(badHist.map((r) => String(r.f.Course || "").trim()).filter(Boolean))];
+            return `<div class="notice warn small" style="margin:0 0 8px;display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+              <span><b>${uniqNames.length} non-subject row${uniqNames.length > 1 ? "s" : ""} found in History</b> (e.g. ${esc(uniqNames.slice(0, 2).join(", "))}${uniqNames.length > 2 ? "…" : ""}) — likely from an earlier PDF upload.</span>
+              <button type="button" class="btn small danger" id="trPurgeBadHist">Remove ${badHist.length} non-subject row${badHist.length > 1 ? "s" : ""}</button>
+            </div>`;
+          })()}
           ${allCoursesFlat.length ? `
             <div class="table-wrap" style="max-height:230px; overflow-y:auto">
               <table>
-                <thead><tr><th>Gr</th><th>Course</th><th>Source</th><th>Credit</th></tr></thead>
+                <thead><tr><th>Gr</th><th>Course</th><th>Source</th><th>Credit</th><th class="center" title="Tick if bobae completed the Cambridge syllabus without sitting the external exam (adds superscript ¹)">No Exam¹</th></tr></thead>
                 <tbody>
                   ${allCoursesFlat.map(({ g: gn, c }) => {
                     const k = trOverrideKey(gn, c.name);
@@ -982,9 +1118,11 @@ function renderTrStudent(body, main) {
                     const ovVal = hasOv ? String(activeOverrides[k]) : "auto";
                     const isPre = ovVal === "auto" || TR_CREDIT_PRESETS.map(String).includes(ovVal);
                     const autoLbl = c.historyCredit !== null ? `Hist (${trFormatCredit(c.historyCredit)})` : (c.autoCredit !== null ? `Auto (${trFormatCredit(c.autoCredit)})` : "Auto (?)");
+                    const isNoEx = activeNoExam.has(k);
+                    const byTeacher = teacherNoExam.has(k);
                     return `<tr${c.credit === null ? ` style="background:rgba(179,38,30,.12)"` : ""}>
                       <td class="small">G${gn}</td>
-                      <td class="small">${esc(c.name)}</td>
+                      <td class="small">${esc(c.name)}${isNoEx ? `<sup class="tr-sup">1</sup>` : ""}</td>
                       <td class="small muted">${c.hasLive ? "Live" : "History"}</td>
                       <td>
                         <div class="tr-cred-wrap">
@@ -996,6 +1134,7 @@ function renderTrStudent(body, main) {
                           ${!isPre ? `<input type="number" step="0.05" min="0.05" max="10" class="tr-cred-custom" data-ov-custom="${esc(k)}" value="${esc(ovVal)}">` : ""}
                         </div>
                       </td>
+                      <td class="center"><input type="checkbox" data-noexam-key="${esc(k)}" ${isNoEx ? "checked" : ""} title="${byTeacher ? "Flagged by subject teacher during Final mark entry (you can still adjust here)" : "Did not sit external Cambridge exam (adds superscript ¹)"}">${byTeacher && isNoEx ? `<div class="small muted" style="font-size:10px;line-height:1">teacher</div>` : ""}</td>
                     </tr>`;
                   }).join("")}
                 </tbody>
@@ -1016,11 +1155,16 @@ function renderTrStudent(body, main) {
     <div class="tr-preview-scroll">
       <div class="tr-page">
         <div class="tr-head">
-          <div class="tr-school">${esc(T0.school)}</div>
-          <div class="tr-title">${esc(T0.title)}</div>
-          <div class="tr-sm">${esc(T0.address)}</div>
-          <div class="tr-sm">${esc(T0.contact)}</div>
-          <div class="tr-sm">${esc(T0.web)}</div>
+          <div>${T0.schoolLogo ? `<img class="tr-head-logo" src="${esc(T0.schoolLogo)}" alt="WZFS Logo">` : ""}</div>
+          <div class="tr-head-mid">
+            <div class="tr-school">${esc(T0.school)}</div>
+            ${T0.schoolCn ? `<div class="tr-school-cn">${esc(T0.schoolCn)}</div>` : ""}
+            <div class="tr-title">${esc(T0.title)}</div>
+            <div class="tr-sm">${esc(T0.address)}</div>
+            <div class="tr-sm">${esc(T0.contact)}</div>
+            ${T0.web ? `<div class="tr-web">${esc(T0.web)}</div>` : ""}
+          </div>
+          <div>${T0.wascLogo ? `<img class="tr-head-logo" src="${esc(T0.wascLogo)}" alt="WASC Logo">` : ""}</div>
         </div>
         <h5>1. Student Information</h5>
         <table class="tr-info">
@@ -1054,7 +1198,7 @@ function renderTrStudent(body, main) {
             ${(T0.scale || []).map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join("")}
           </tbody>
         </table>
-        <div class="tr-basis-note" id="trBasisNote" ${activeCbNote ? "" : "hidden"}>${esc(activeCbNote)}</div>
+        <div class="tr-basis-note" id="trBasisNote" ${activeNotesHtml ? "" : "hidden"}>${activeNotesHtml}</div>
         <div class="tr-sign">
           ${T0.registrar.showSig && T0.registrar.sig ? `<img src="${esc(T0.registrar.sig)}" alt="">` : ""}
           <div><b>${esc(T0.registrar.name || "")}</b></div>
@@ -1084,9 +1228,10 @@ function renderTrStudent(body, main) {
     if (cWrap) cWrap.hidden = bVal !== "custom";
     const noteEl = $("#trBasisNote", body);
     if (noteEl) {
-      const txt = trResolveCambridgeNote(bVal, cText, T0);
-      noteEl.textContent = txt;
-      noteEl.hidden = !txt;
+      const notes = trResolveTranscriptNotes(bVal, cText, hasAnyNoExam, T0);
+      const html = trRenderNotesHtml(notes);
+      noteEl.innerHTML = html;
+      noteEl.hidden = !html;
     }
   };
   if ($("#trCbBasis", body)) $("#trCbBasis", body).onchange = syncCbPreview;
@@ -1143,13 +1288,33 @@ function renderTrStudent(body, main) {
   });
 
   if (TR.pasteOpen) {
-    $("#trPasteArea", body).oninput = (e) => { TR.pasteText = e.target.value; };
-    $("#trClearPaste", body).onclick = () => { TR.pasteText = ""; renderTrStudent(body, main); };
+    const pArea = $("#trPasteArea", body);
+    const pSem = $("#trPasteSem", body);
+    const pMsg = $("#trPasteMsg", body);
+    const showLiveCount = () => {
+      if (!pMsg) return;
+      if (!String(TR.pasteText || "").trim()) { pMsg.textContent = ""; return; }
+      const { parsed } = trParseQuickPaste(TR.pasteText, TR.pasteSem);
+      pMsg.innerHTML = parsed.length
+        ? `<span class="tr-status-ok">Detected <b>${parsed.length}</b> subject${parsed.length === 1 ? "" : "s"} ready to apply</span>`
+        : `<span class="tr-status-warn">No subject marks detected yet — paste Subject I / II lines (Course + Score).</span>`;
+    };
+    if (pSem) pSem.onchange = (e) => { TR.pasteSem = e.target.value; showLiveCount(); };
+    pArea.oninput = (e) => { TR.pasteText = e.target.value; showLiveCount(); };
+    showLiveCount();
+    if (TR.pasteFocus) {
+      TR.pasteFocus = false;
+      setTimeout(() => {
+        const box = $("#trPasteBox", body);
+        if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (pArea) pArea.focus();
+      }, 60);
+    }
+    $("#trClearPaste", body).onclick = () => { TR.pasteText = ""; TR.pasteSourceFile = ""; renderTrStudent(body, main); };
     $("#trApplyPaste", body).onclick = () => {
-      const { parsed, skipped } = trParseQuickPaste(TR.pasteText);
+      const { parsed, skipped } = trParseQuickPaste(TR.pasteText, TR.pasteSem);
       if (!parsed.length) {
-        const m = $("#trPasteMsg", body);
-        if (m) m.innerHTML = `<span class="tr-status-bad">No valid rows recognized. Expected Course [Tab] S1 [Tab] S2 (marks 0–100).</span>`;
+        if (pMsg) pMsg.innerHTML = `<span class="tr-status-bad">No valid rows recognized. Copy Subject I &amp; II lines (Course + Score 0–100) from the PDF or Excel.</span>`;
         return;
       }
       for (const p of parsed) {
@@ -1165,7 +1330,8 @@ function renderTrStudent(body, main) {
       TR.editDirty = true;
       TR.pasteOpen = false;
       TR.pasteText = "";
-      flash("ok", `Added ${parsed.length} course(s) to Grade ${TR.editGrade}${skipped.length ? ` (${skipped.length} line(s) skipped)` : ""}. Click Save Grade ${TR.editGrade} to store in SharePoint.`);
+      TR.pasteSourceFile = "";
+      flash("ok", `Added ${parsed.length} course(s) to Grade ${TR.editGrade}${skipped.length ? ` (${skipped.length} non-subject line(s) skipped)` : ""}. Click Save Grade ${TR.editGrade} to store in SharePoint.`);
       renderTrStudent(body, main);
     };
   }
@@ -1270,8 +1436,19 @@ function renderTrStudent(body, main) {
       flash("warn", "Credit override previewed — click Save details & overrides to store in SharePoint.");
     };
   });
+  const workingNoExam = new Set(activeNoExam);
+  $$("[data-noexam-key]", body).forEach((cb) => {
+    cb.onchange = () => {
+      const k = cb.dataset.noexamKey;
+      if (cb.checked) workingNoExam.add(k);
+      else workingNoExam.delete(k);
+      TR.pendingNoExam.set(sid, new Set(workingNoExam));
+      renderTrStudent(body, main);
+      flash("warn", "Superscript ¹ previewed — click Save details & overrides to store in SharePoint.");
+    };
+  });
 
-  // Save Details + Attendance + Credit Overrides to Transcript Info
+  // Save Details + Attendance + Credit Overrides + No-Exam¹ flags to Transcript Info
   $("#trSaveDetails", body).onclick = async () => {
     const btn = $("#trSaveDetails", body);
     const a = {};
@@ -1292,6 +1469,16 @@ function renderTrStudent(body, main) {
         if (Number.isFinite(num) && num > 0) ov[k] = num;
       }
     });
+    const noExamList = [];
+    const noExamOffList = [];
+    $$("[data-noexam-key]", body).forEach((cb) => {
+      const k = cb.dataset.noexamKey;
+      if (cb.checked) {
+        if (!teacherNoExam.has(k)) noExamList.push(k);
+      } else if (teacherNoExam.has(k)) {
+        noExamOffList.push(k);
+      }
+    });
     const genderVal = $("#trGender", body).value;
     const cbBasisVal = $("#trCbBasis", body)?.value || "";
     const cbNoteVal = $("#trCbCustom", body)?.value || "";
@@ -1300,7 +1487,7 @@ function renderTrStudent(body, main) {
       StudentID: sid,
       FullName: st.FullName || "",
       GraduationDate: $("#trGrad", body).value,
-      Attendance: trSerializeInfoPayload(a, ov, cbBasisVal, cbNoteVal),
+      Attendance: trSerializeInfoPayload(a, ov, cbBasisVal, cbNoteVal, noExamList, noExamOffList),
     };
     if (genderVal) fields.Gender = genderVal;
     btn.disabled = true;
@@ -1315,11 +1502,34 @@ function renderTrStudent(body, main) {
         TR.infoBySid.set(sid, { id: created.id, f: { ...fields } });
       }
       TR.pendingOv.delete(sid);
-      flash("ok", "Saved transcript details and credit overrides.");
+      TR.pendingNoExam.delete(sid);
+      flash("ok", "Saved transcript details, credit overrides, and superscript ¹ markers.");
       renderTrStudent(body, main);
     } catch (e) {
       flash("error", e.message || "Couldn't save details.");
       btn.disabled = false;
+    }
+  };
+
+  // 1-click removal of accidentally imported awards / service points sitting in Transcript History
+  const purgeBtn = $("#trPurgeBadHist", body);
+  if (purgeBtn) purgeBtn.onclick = async () => {
+    const badHist = TR.historyItems.filter((r) => r.f.StudentID === sid && trIsNonSubjectLine(r.f.Course));
+    if (!badHist.length) return;
+    if (!confirm(`Remove ${badHist.length} non-subject history row(s) for ${st.FullName || sid}?\n\n` + [...new Set(badHist.map((r) => "• " + r.f.Course))].slice(0, 10).join("\n"))) return;
+    purgeBtn.disabled = true;
+    purgeBtn.textContent = "Removing…";
+    try {
+      const res = await batch(badHist.map((r) => ({ method: "DELETE", url: `${itemsUrl(L.history)}/${r.id}` })));
+      const bad = batchFailures(res);
+      const delIds = new Set(badHist.filter((_, i) => res[i] && res[i].status < 300).map((r) => r.id));
+      TR.historyItems = TR.historyItems.filter((r) => !delIds.has(r.id));
+      TR.editKey = "";
+      flash(bad.length ? "warn" : "ok", `Removed ${delIds.size} non-subject row${delIds.size === 1 ? "" : "s"} from History.${bad.length ? ` ${bad.length} failed.` : ""}`);
+      renderTrStudent(body, main);
+    } catch (e) {
+      flash("error", e.message || "Could not remove rows.");
+      purgeBtn.disabled = false;
     }
   };
 
@@ -1339,7 +1549,7 @@ function renderTrStudent(body, main) {
         { Field: "Graduation Date", Value: info.grad || "" },
         { Field: "Date Issued", Value: datePrinted },
         { Field: "GPA Mode", Value: T0.gpaMode === "banded" ? "Banded 4.0" : "Linear (Year Avg x 4 / 100)" },
-        { Field: "Cambridge Marks Footnote", Value: activeCbNote || "(None)" },
+        { Field: "Transcript Notes", Value: activeNotes.map((n) => `${n.sup ? `[${n.sup}] ` : ""}${n.text}`).join(" | ") || "(None)" },
         { Field: "Signatory", Value: `${T0.registrar.name} (${T0.registrar.title})` },
       ];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), "Student Info");
@@ -1443,21 +1653,28 @@ function trResolveStudent(rawId, rawName) {
 
 // ── Pure-JS Report Card PDF AcroForm Extractor (zero dependencies, 100% client-side) ──
 async function trInflatePdfStream(bytes) {
+  let clean = bytes;
+  while (clean.length > 0 && (clean[clean.length - 1] === 10 || clean[clean.length - 1] === 13)) {
+    clean = clean.subarray(0, clean.length - 1);
+  }
   if (typeof DecompressionStream === "function") {
-    const run = async (fmt) => {
+    const run = async (fmt, buf) => {
       const ds = new DecompressionStream(fmt);
       const w = ds.writable.getWriter();
-      w.write(bytes);
-      w.close();
+      const writeP = w.write(buf).then(() => w.close()).catch(() => {});
       const out = await new Response(ds.readable).arrayBuffer();
+      await writeP;
       return new Uint8Array(out);
     };
-    try { return await run("deflate"); } catch (_) {}
-    try { return await run("deflate-raw"); } catch (_) {}
+    for (const candidate of [clean, bytes]) {
+      try { return await run("deflate", candidate); } catch (_) {}
+      try { return await run("deflate-raw", candidate); } catch (_) {}
+    }
   }
   // Fallback for Node test environments
   if (typeof require === "function") {
-    try { return new Uint8Array(require("zlib").inflateSync(bytes)); } catch (_) {}
+    try { return new Uint8Array(require("zlib").inflateSync(clean)); } catch (_) {}
+    try { return new Uint8Array(require("zlib").inflateRawSync(clean)); } catch (_) {}
   }
   return null;
 }
@@ -1557,6 +1774,199 @@ function trGuessNameFromFilename(fileName) {
     .trim();
 }
 
+// Helper: extract raw stream bytes for a PDF indirect object
+async function trReadPdfObjStream(bytes, str, entry) {
+  if (!entry || entry.start < 0) return null;
+  const sIdx = str.indexOf("stream", entry.start);
+  if (sIdx < 0) return null;
+  const endObjIdx = str.indexOf("endobj", entry.start);
+  if (endObjIdx > 0 && sIdx > endObjIdx) return null;
+  let absStart = sIdx + 6;
+  if (bytes[absStart] === 13 && bytes[absStart + 1] === 10) absStart += 2;
+  else if (bytes[absStart] === 10 || bytes[absStart] === 13) absStart += 1;
+  let absEnd = str.indexOf("endstream", absStart);
+  if (absEnd < 0) return null;
+  const lenM = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(entry.body);
+  if (lenM) {
+    const exactEnd = absStart + Number(lenM[1]);
+    if (exactEnd >= absStart && exactEnd <= absEnd) absEnd = exactEnd;
+  } else {
+    while (absEnd > absStart && (bytes[absEnd - 1] === 10 || bytes[absEnd - 1] === 13)) absEnd--;
+  }
+  const raw = bytes.subarray(absStart, absEnd);
+  if (/\/FlateDecode\b/.test(entry.body)) {
+    const inf = await trInflatePdfStream(raw);
+    return inf || null;
+  }
+  return raw;
+}
+
+// Parse a PDF /ToUnicode CMap stream into a hex-code -> Unicode string map (for Chrome/app flattened PDFs)
+function trParseToUnicodeCMap(cmapText) {
+  const map = new Map();
+  let codeLen = 4;
+  const hexToStr = (hex) => {
+    const h = hex.replace(/\s+/g, "");
+    let out = "";
+    for (let i = 0; i + 3 < h.length; i += 4) out += String.fromCharCode(parseInt(h.slice(i, i + 4), 16));
+    if (!out && h.length >= 2) out = String.fromCharCode(parseInt(h, 16));
+    return out;
+  };
+  const bfCharRe = /beginbfchar([\s\S]*?)endbfchar/g;
+  let bm;
+  while ((bm = bfCharRe.exec(cmapText)) !== null) {
+    const pairRe = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g;
+    let pm;
+    while ((pm = pairRe.exec(bm[1])) !== null) {
+      codeLen = pm[1].length;
+      map.set(pm[1].toUpperCase(), hexToStr(pm[2]));
+    }
+  }
+  const bfRangeRe = /beginbfrange([\s\S]*?)endbfrange/g;
+  while ((bm = bfRangeRe.exec(cmapText)) !== null) {
+    const rangeRe = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]+)>|\[([^\]]+)\])/g;
+    let rm;
+    while ((rm = rangeRe.exec(bm[1])) !== null) {
+      codeLen = rm[1].length;
+      const lo = parseInt(rm[1], 16), hi = parseInt(rm[2], 16);
+      if (rm[3]) {
+        let dst = parseInt(rm[3], 16);
+        for (let c = lo; c <= hi && c - lo < 512; c++, dst++) {
+          map.set(c.toString(16).toUpperCase().padStart(codeLen, "0"), String.fromCharCode(dst));
+        }
+      } else if (rm[4]) {
+        const vals = [...rm[4].matchAll(/<([0-9a-fA-F]+)>/g)].map((x) => hexToStr(x[1]));
+        for (let c = lo, k = 0; c <= hi && k < vals.length; c++, k++) {
+          map.set(c.toString(16).toUpperCase().padStart(codeLen, "0"), vals[k]);
+        }
+      }
+    }
+  }
+  return { map, codeLen };
+}
+
+// Extract Page 1 text lines from flattened (non-form) text-layer PDFs such as browser-printed app report cards
+async function trExtractFlattenedPageText(bytes, str, objs, pageId) {
+  if (!pageId || !objs.has(pageId)) return [];
+  const pBody = objs.get(pageId).body;
+
+  // Build Font -> ToUnicode CMap lookup for this page
+  const fontCmaps = new Map();
+  let resBody = pBody;
+  const resRef = /\/Resources\s+(\d+)\s+0\s+R/.exec(pBody);
+  if (resRef && objs.has(Number(resRef[1]))) resBody = objs.get(Number(resRef[1])).body;
+  let fontDictBody = "";
+  const fInline = /\/Font\s*<<([\s\S]*?)>>/.exec(resBody);
+  const fRef = /\/Font\s+(\d+)\s+0\s+R/.exec(resBody);
+  if (fInline) fontDictBody = fInline[1];
+  else if (fRef && objs.has(Number(fRef[1]))) fontDictBody = objs.get(Number(fRef[1])).body;
+  for (const fm of fontDictBody.matchAll(/\/([A-Za-z0-9_+.-]+)\s+(\d+)\s+0\s+R/g)) {
+    const fObj = objs.get(Number(fm[2]));
+    if (!fObj) continue;
+    const tuRef = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(fObj.body);
+    if (tuRef && objs.has(Number(tuRef[1]))) {
+      const cBytes = await trReadPdfObjStream(bytes, str, objs.get(Number(tuRef[1])));
+      if (cBytes) fontCmaps.set(fm[1], trParseToUnicodeCMap(trBytesToLatin1(cBytes)));
+    }
+  }
+
+  // Gather Page 1 /Contents stream(s)
+  const cIds = [];
+  const cArr = /\/Contents\s*\[([\s\S]*?)\]/.exec(pBody);
+  const cOne = /\/Contents\s+(\d+)\s+0\s+R/.exec(pBody);
+  if (cArr) cIds.push(...[...cArr[1].matchAll(/(\d+)\s+0\s+R/g)].map((x) => Number(x[1])));
+  else if (cOne) cIds.push(Number(cOne[1]));
+
+  let content = "";
+  for (const cid of cIds) {
+    const buf = await trReadPdfObjStream(bytes, str, objs.get(cid));
+    if (buf) content += "\n" + trBytesToLatin1(buf);
+  }
+  if (!content) return [];
+
+  const decodeHexWithFont = (hex, fontName) => {
+    const h = hex.replace(/\s+/g, "").toUpperCase();
+    const cm = fontCmaps.get(fontName);
+    if (cm && cm.map.size) {
+      const step = cm.codeLen || 4;
+      let out = "";
+      for (let i = 0; i + step <= h.length; i += step) {
+        const chunk = h.slice(i, i + step);
+        if (cm.map.has(chunk)) out += cm.map.get(chunk);
+        else {
+          const v = parseInt(chunk, 16);
+          if (v >= 32 && v <= 126) out += String.fromCharCode(v);
+        }
+      }
+      if (out) return out;
+    }
+    let out = "";
+    const step = h.length >= 4 && h.startsWith("00") ? 4 : 2;
+    for (let i = 0; i + step <= h.length; i += step) {
+      const v = parseInt(h.slice(i, i + step), 16);
+      if (v >= 32 && v <= 126) out += String.fromCharCode(v);
+    }
+    return out;
+  };
+
+  // Parse BT ... ET text blocks with approximate (x, y) positions
+  const spans = [];
+  const btRe = /\bBT\b([\s\S]*?)\bET\b/g;
+  let btm;
+  while ((btm = btRe.exec(content)) !== null) {
+    const blk = btm[1];
+    let x = 0, y = 0, curFont = "";
+    const tokRe = /\/([A-Za-z0-9_+.-]+)\s+[\d.\-]+\s+Tf|([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+Tm|([\d.\-]+)\s+([\d.\-]+)\s+T[dD]|(\[(?:[^\[\]]|\((?:\\.|[^\\()]|\([^)]*\))*\)|<[^>]*>)*\]|\((?:\\.|[^\\()]|\([^)]*\))*\)|<[0-9a-fA-F\s]+>)\s*T[jJ]/g;
+    let tm;
+    while ((tm = tokRe.exec(blk)) !== null) {
+      if (tm[1]) { curFont = tm[1]; continue; }
+      if (tm[6] !== undefined) { x = Number(tm[6]); y = Number(tm[7]); continue; }
+      if (tm[8] !== undefined) { x += Number(tm[8]); y += Number(tm[9]); continue; }
+      if (tm[10]) {
+        const arg = tm[10];
+        let txt = "";
+        if (arg.startsWith("[")) {
+          const partRe = /(\((?:\\.|[^\\()]|\([^)]*\))*\)|<[0-9a-fA-F\s]+>|-?\d+(?:\.\d+)?)/g;
+          let pm;
+          while ((pm = partRe.exec(arg.slice(1, -1))) !== null) {
+            const tok = pm[1];
+            if (tok.startsWith("(")) txt += trDecodePdfString(tok.slice(1, -1));
+            else if (tok.startsWith("<")) txt += decodeHexWithFont(tok.slice(1, -1), curFont);
+            else if (Number(tok) < -180) txt += " ";
+          }
+        } else if (arg.startsWith("(")) {
+          txt = trDecodePdfString(arg.slice(1, -1));
+        } else if (arg.startsWith("<")) {
+          txt = decodeHexWithFont(arg.slice(1, -1), curFont);
+        }
+        const clean = txt.replace(/\u0000/g, "").replace(/\s+/g, " ").trim();
+        if (clean) spans.push({ x, y, text: clean });
+      }
+    }
+  }
+  if (!spans.length) return [];
+
+  // Group spans by Y coordinate (within 4pt) into ordered reading lines
+  spans.sort((a, b) => b.y - a.y || a.x - b.x);
+  const lines = [];
+  for (const sp of spans) {
+    const last = lines[lines.length - 1];
+    if (last && Math.abs(last.y - sp.y) <= 4) {
+      last.parts.push(sp);
+    } else {
+      lines.push({ y: sp.y, parts: [sp] });
+    }
+  }
+  return lines.map((ln) => {
+    ln.parts.sort((a, b) => a.x - b.x);
+    return {
+      y: ln.y,
+      parts: ln.parts,
+      text: ln.parts.map((p) => p.text).join(" ").replace(/\s+/g, " ").trim(),
+    };
+  });
+}
+
 async function trExtractReportCardPdf(arrayBuffer, fileName) {
   const bytes = new Uint8Array(arrayBuffer);
   const str = trBytesToLatin1(bytes);
@@ -1594,144 +2004,276 @@ async function trExtractReportCardPdf(arrayBuffer, fileName) {
     }
   }
 
-  // 3. Identify Page 1 and its MediaBox + Annots list
-  let page1Id = null;
-  for (const [, entry] of objs.entries()) {
-    if (/\/Type\s*\/Pages\b/.test(entry.body)) {
-      const km = /\/Kids\s*\[\s*(\d+)\s+0\s+R/.exec(entry.body);
-      if (km) { page1Id = Number(km[1]); break; }
+  // 3. Walk the /Pages tree in document order to collect every real /Type /Page object (never confuse Page 1 with Page 2 Awards!)
+  const orderedPages = [];
+  const seenPages = new Set();
+  const walkPages = (nodeId) => {
+    if (!objs.has(nodeId) || seenPages.has(nodeId)) return;
+    seenPages.add(nodeId);
+    const body = objs.get(nodeId).body;
+    if (/\/Type\s*\/Pages\b/.test(body)) {
+      const km = /\/Kids\s*\[([\s\S]*?)\]/.exec(body);
+      if (km) {
+        for (const r of km[1].matchAll(/(\d+)\s+0\s+R/g)) walkPages(Number(r[1]));
+      }
+    } else if (/\/Type\s*\/Page\b/.test(body)) {
+      orderedPages.push(nodeId);
+    }
+  };
+  let rootPagesId = null;
+  for (const [id, entry] of objs.entries()) {
+    if (/\/Type\s*\/Catalog\b/.test(entry.body)) {
+      const pm = /\/Pages\s+(\d+)\s+0\s+R/.exec(entry.body);
+      if (pm) { rootPagesId = Number(pm[1]); break; }
     }
   }
-  let pageW = 540;
-  let pageH = 780;
-  let page1Annots = null;
-  if (page1Id && objs.has(page1Id)) {
-    const p1 = objs.get(page1Id).body;
-    const mb = /\/MediaBox\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/.exec(p1);
+  if (rootPagesId) walkPages(rootPagesId);
+  if (!orderedPages.length) {
+    for (const [id, entry] of objs.entries()) {
+      if (/\/Type\s*\/Pages\b/.test(entry.body) && !/\/Parent\s+\d+/.test(entry.body)) walkPages(id);
+    }
+  }
+  if (!orderedPages.length) {
+    for (const [id, entry] of objs.entries()) {
+      if (/\/Type\s*\/Page\b(?!s)/.test(entry.body)) orderedPages.push(id);
+    }
+  }
+
+  const getPageMeta = (pid) => {
+    const pBody = objs.get(pid)?.body || "";
+    let pageW = 540, pageH = 780;
+    const mb = /\/MediaBox\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/.exec(pBody);
     if (mb) {
       pageW = Math.max(100, Number(mb[3]) - Number(mb[1]));
       pageH = Math.max(100, Number(mb[4]) - Number(mb[2]));
     }
-    const amInline = /\/Annots\s*\[([\s\S]*?)\]/.exec(p1);
-    const amRef = /\/Annots\s+(\d+)\s+0\s+R/.exec(p1);
+    const amInline = /\/Annots\s*\[([\s\S]*?)\]/.exec(pBody);
+    const amRef = /\/Annots\s+(\d+)\s+0\s+R/.exec(pBody);
     const annotSrc = amInline ? amInline[1] : (amRef && objs.has(Number(amRef[1])) ? objs.get(Number(amRef[1])).body : "");
-    if (annotSrc) {
-      page1Annots = new Set([...annotSrc.matchAll(/(\d+)\s+0\s+R/g)].map((x) => Number(x[1])));
-    }
-  }
+    const annots = annotSrc ? new Set([...annotSrc.matchAll(/(\d+)\s+0\s+R/g)].map((x) => Number(x[1]))) : new Set();
+    return { pid, pageW, pageH, annots };
+  };
 
-  // 4. Collect Page 1 AcroForm widgets with coordinates & values
-  const widgets = [];
-  for (const [id, entry] of objs.entries()) {
-    if (page1Annots && !page1Annots.has(id)) continue;
-    const b = entry.body;
-    const rectM = /\/Rect\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/.exec(b);
-    if (!rectM) continue;
-    // Value may live on the widget itself or its /Parent field
-    let val = trReadPdfDictString(b, "V");
-    if (val === null) {
-      const pm = /\/Parent\s+(\d+)\s+0\s+R/.exec(b);
-      if (pm && objs.has(Number(pm[1]))) val = trReadPdfDictString(objs.get(Number(pm[1])).body, "V");
+  const collectWidgetsForPage = (meta) => {
+    const list = [];
+    for (const [id, entry] of objs.entries()) {
+      const b = entry.body;
+      const pRefM = /\/P\s+(\d+)\s+0\s+R/.exec(b);
+      const pRef = pRefM ? Number(pRefM[1]) : null;
+      // Strict page ownership: widget MUST belong to this page (never leak Page 2 Awards/Service Points!)
+      if (meta.annots.size) {
+        if (!meta.annots.has(id) && pRef !== meta.pid) continue;
+        if (pRef && pRef !== meta.pid) continue;
+      } else if (orderedPages.length > 1) {
+        if (pRef !== meta.pid) continue;
+      }
+      const rectM = /\/Rect\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)\s*\]/.exec(b);
+      if (!rectM) continue;
+      let val = trReadPdfDictString(b, "V");
+      if (val === null) {
+        const pm = /\/Parent\s+(\d+)\s+0\s+R/.exec(b);
+        if (pm && objs.has(Number(pm[1]))) val = trReadPdfDictString(objs.get(Number(pm[1])).body, "V");
+      }
+      const cleanVal = String(val || "").replace(/[\r\n]+/g, " ").trim();
+      const x1 = Number(rectM[1]);
+      const y1 = Number(rectM[2]);
+      const x2 = Number(rectM[3]);
+      const y2 = Number(rectM[4]);
+      const tName = trReadPdfDictString(b, "T") || "";
+      list.push({
+        id,
+        t: tName,
+        val: cleanVal,
+        x: x1,
+        y: (y1 + y2) / 2,
+        nx: x1 / meta.pageW,
+        ny: ((y1 + y2) / 2) / meta.pageH,
+      });
     }
-    const cleanVal = String(val || "").replace(/[\r\n]+/g, " ").trim();
-    const x1 = Number(rectM[1]);
-    const y1 = Number(rectM[2]);
-    const x2 = Number(rectM[3]);
-    const y2 = Number(rectM[4]);
-    const tName = trReadPdfDictString(b, "T") || "";
-    widgets.push({
-      id,
-      t: tName,
-      val: cleanVal,
-      x: x1,
-      y: (y1 + y2) / 2,
-      nx: x1 / pageW,
-      ny: ((y1 + y2) / 2) / pageH,
-    });
+    return list;
+  };
+
+  // Pick the Marks page (Page 1) — score each page so even re-ordered PDFs never pick the Page 2 Awards sheet
+  let marksPageId = orderedPages[0] || null;
+  let widgets = [];
+  if (orderedPages.length) {
+    let bestScore = -999;
+    for (let idx = 0; idx < orderedPages.length; idx++) {
+      const meta = getPageMeta(orderedPages[idx]);
+      const wList = collectWidgetsForPage(meta);
+      let score = idx === 0 ? 2 : 0;
+      if (wList.some((w) => /20\d{2}\s*[-–/]\s*(?:20)?\d{2}/.test(w.val))) score += 5;
+      if (wList.some((w) => /(fall|spring)\s+semester/i.test(w.val))) score += 5;
+      if (wList.some((w) => /^G(?:rade\s*)?(?:9(?:-?[12])?|1[0-2]|[1-8])$/i.test(w.val))) score += 3;
+      if (wList.some((w) => /certificate\s+of\s+(?:achievement|recognition|distinction|participation)|parental\s+involvement/i.test(w.val))) score -= 20;
+      if (wList.length && score > bestScore) {
+        bestScore = score;
+        marksPageId = meta.pid;
+        widgets = wList;
+      }
+    }
   }
 
   const warnings = [];
-  const flattened = !widgets.length;
-  if (flattened) {
-    warnings.push("Flattened or scanned PDF — copy its marks and paste them into the student's section.");
-  }
-
-  // 5. Extract Header fields (School Year, Student Name, Grade, Semester)
   let year = "";
   let rawName = "";
   let grade = "";
   let sem = null;
-
-  for (const w of widgets) {
-    if (!w.val) continue;
-    if (!year && w.ny >= 0.84 && w.nx <= 0.4 && /20\d{2}\s*[-–/]\s*(?:20)?\d{2}/.test(w.val)) {
-      year = trNormAcademicYear(w.val);
-    } else if (!rawName && w.ny >= 0.80 && w.ny <= 0.86 && w.nx >= 0.18 && w.nx <= 0.55) {
-      rawName = w.val;
-    } else if (!grade && w.ny >= 0.80 && w.ny <= 0.86 && w.nx >= 0.60) {
-      const gm = /\bG(?:rade\s*)?(9(?:-?[12])?|1[0-2]|[1-8])\b/i.exec(w.val);
-      if (gm) grade = `G${gm[1].replace(/\s+/g, "")}`;
-    } else if (!sem && w.ny >= 0.72 && w.ny <= 0.79 && w.nx >= 0.60) {
-      if (/fall|s1|sem(?:ester)?\s*1/i.test(w.val)) sem = 1;
-      else if (/spring|s2|sem(?:ester)?\s*2/i.test(w.val)) sem = 2;
-    }
-  }
-  // Fallbacks across header area if coordinates shifted slightly
-  if (!year) {
-    const yw = widgets.find((w) => w.ny >= 0.75 && /20\d{2}\s*[-–/]\s*(?:20)?\d{2}/.test(w.val));
-    if (yw) year = trNormAcademicYear(yw.val);
-  }
-  if (!sem) {
-    const sw = widgets.find((w) => w.ny >= 0.70 && /(fall|spring)\s+semester/i.test(w.val));
-    if (sw) sem = /spring/i.test(sw.val) ? 2 : 1;
-  }
-  if (!grade) {
-    const gw = widgets.find((w) => w.ny >= 0.70 && /^G(?:rade\s*)?(9(?:-?[12])?|1[0-2])$/i.test(w.val));
-    if (gw) grade = `G${gw.val.replace(/^G(?:rade\s*)?/i, "").trim()}`;
-  }
-  if (!rawName) {
-    const guessed = trGuessNameFromFilename(fileName);
-    if (guessed) rawName = guessed;
-  }
-
-  // 6. Extract Subject I & Subject II Course + Score rows by aligned Y coordinates
-  const courseCols = widgets
-    .filter((w) => w.ny >= 0.22 && w.ny <= 0.74 && w.nx < 0.36 && w.val && !/nothing\s+follows/i.test(w.val))
-    .sort((a, b) => b.y - a.y);
-  const scoreCols = widgets
-    .filter((w) => w.ny >= 0.22 && w.ny <= 0.74 && w.nx >= 0.35 && w.nx <= 0.48 && w.val !== "");
-
   const courses = [];
-  for (const cw of courseCols) {
-    // Find score widget on the same row (within 8pt vertically)
-    let best = null;
-    let bestDy = 999;
-    for (const sw of scoreCols) {
-      const dy = Math.abs(sw.y - cw.y);
-      if (dy <= 8 && dy < bestDy) {
-        best = sw;
-        bestDy = dy;
+  let attendance = null;
+  let flattened = false;
+
+  if (widgets.length) {
+    // 4. Extract Header fields from Page 1 AcroForm widgets
+    for (const w of widgets) {
+      if (!w.val) continue;
+      if (!year && w.ny >= 0.84 && w.nx <= 0.4 && /20\d{2}\s*[-–/]\s*(?:20)?\d{2}/.test(w.val)) {
+        year = trNormAcademicYear(w.val);
+      } else if (!rawName && w.ny >= 0.80 && w.ny <= 0.86 && w.nx >= 0.18 && w.nx <= 0.55) {
+        rawName = w.val;
+      } else if (!grade && w.ny >= 0.80 && w.ny <= 0.86 && w.nx >= 0.60) {
+        const gm = /\bG(?:rade\s*)?(9(?:-?[12])?|1[0-2]|[1-8])\b/i.exec(w.val);
+        if (gm) grade = `G${gm[1].replace(/\s+/g, "")}`;
+      } else if (!sem && w.ny >= 0.72 && w.ny <= 0.79 && w.nx >= 0.60) {
+        if (/fall|s1|sem(?:ester)?\s*1/i.test(w.val)) sem = 1;
+        else if (/spring|s2|sem(?:ester)?\s*2/i.test(w.val)) sem = 2;
       }
     }
-    if (!best) continue;
-    const markNum = Number(String(best.val).replace(/%$/, "").trim());
-    if (!Number.isFinite(markNum) || markNum < 0 || markNum > 100) continue;
-    courses.push({ course: cw.val.replace(/\s+/g, " ").trim(), mark: markNum });
-  }
+    if (!year) {
+      const yw = widgets.find((w) => w.ny >= 0.75 && /20\d{2}\s*[-–/]\s*(?:20)?\d{2}/.test(w.val));
+      if (yw) year = trNormAcademicYear(yw.val);
+    }
+    if (!sem) {
+      const sw = widgets.find((w) => w.ny >= 0.70 && /(fall|spring)\s+semester/i.test(w.val));
+      if (sw) sem = /spring/i.test(sw.val) ? 2 : 1;
+    }
+    if (!grade) {
+      const gw = widgets.find((w) => w.ny >= 0.70 && /^G(?:rade\s*)?(9(?:-?[12])?|1[0-2])$/i.test(w.val));
+      if (gw) grade = `G${gw.val.replace(/^G(?:rade\s*)?/i, "").trim()}`;
+    }
 
-  // 7. Extract Attendance box (right column, top to bottom: Total, Present, Auth, Unauth, Tardy)
-  const attWidgets = widgets
-    .filter((w) => w.ny >= 0.55 && w.ny <= 0.74 && w.nx >= 0.78 && /^\d+$/.test(w.val))
-    .sort((a, b) => b.y - a.y);
-  const attendance = attWidgets.length >= 4
-    ? {
+    // 5. Extract ONLY Subject I (ny ~0.46-0.73) & Subject II (ny ~0.25-0.45) rows
+    const courseCols = widgets
+      .filter((w) => w.ny >= 0.25 && w.ny <= 0.73 && w.nx < 0.36 && w.val && !trIsNonSubjectLine(w.val))
+      .sort((a, b) => b.y - a.y);
+    const scoreCols = widgets
+      .filter((w) => w.ny >= 0.25 && w.ny <= 0.73 && w.nx >= 0.34 && w.nx <= 0.46 && w.val !== "");
+    const behCols = widgets
+      .filter((w) => w.ny >= 0.25 && w.ny <= 0.73 && w.nx >= 0.46 && w.nx <= 0.57);
+    const hasBehColumn = behCols.length >= 3;
+    const certWidgets = widgets.filter((w) => /certificate\s+of|gold|silver|bronze/i.test(w.val));
+
+    for (const cw of courseCols) {
+      // Skip if this row is next to a certificate type (extra guard against Page 2 layouts)
+      if (certWidgets.some((z) => Math.abs(z.y - cw.y) <= 8)) continue;
+      // Require an aligned Behaviour widget when the template has a Behaviour column (all WZFS Subject I/II tables do)
+      if (hasBehColumn && !behCols.some((bw) => Math.abs(bw.y - cw.y) <= 8)) continue;
+
+      let best = null;
+      let bestDy = 999;
+      for (const sw of scoreCols) {
+        const dy = Math.abs(sw.y - cw.y);
+        if (dy <= 8 && dy < bestDy) {
+          best = sw;
+          bestDy = dy;
+        }
+      }
+      if (!best) continue;
+      const markNum = Number(String(best.val).replace(/%$/, "").trim());
+      if (!Number.isFinite(markNum) || markNum < 0 || markNum > 100) continue;
+      courses.push({ course: cw.val.replace(/\s+/g, " ").trim(), mark: markNum });
+    }
+
+    // 6. Extract Attendance box (right column, top to bottom: Total, Present, Auth, Unauth, Tardy)
+    const attWidgets = widgets
+      .filter((w) => w.ny >= 0.55 && w.ny <= 0.74 && w.nx >= 0.78 && /^\d+$/.test(w.val))
+      .sort((a, b) => b.y - a.y);
+    if (attWidgets.length >= 4) {
+      attendance = {
         total: Number(attWidgets[0].val),
         present: Number(attWidgets[1].val),
         auth: Number(attWidgets[2].val),
         unauth: Number(attWidgets[3].val),
         tardy: attWidgets[4] ? Number(attWidgets[4].val) : 0,
+      };
+    }
+  } else {
+    // 7. Flattened PDF fallback (e.g. Spring 2026 PDFs printed from our app): parse Page 1 text streams
+    const lines = await trExtractFlattenedPageText(bytes, str, objs, marksPageId || orderedPages[0]);
+    if (lines.length) {
+      let inSubjectSection = false;
+      const seenSubjects = new Set();
+      for (const ln of lines) {
+        const t = ln.text;
+        if (!year) {
+          const ym = /\b(20\d{2}\s*[-–/]\s*(?:20)?\d{2})\b/.exec(t);
+          if (ym) year = trNormAcademicYear(ym[1]);
+        }
+        if (!sem) {
+          if (/\bfall\b/i.test(t) && /sem|grading|period|20\d{2}/i.test(t)) sem = 1;
+          else if (/\bspring\b/i.test(t) && /sem|grading|period|20\d{2}/i.test(t)) sem = 2;
+        }
+        if (!grade) {
+          const gm = /\bGrade\s*[:：]?\s*G?(9(?:-?[12])?|1[0-2])\b/i.exec(t) || /\b(G(?:9(?:-?[12])?|1[0-2]))\b/.exec(t);
+          if (gm) grade = gm[1].toUpperCase().startsWith("G") ? gm[1].toUpperCase() : `G${gm[1]}`;
+        }
+        if (!rawName) {
+          const nm = /\bName\s*[:：]\s*([^:]+?)(?:\s+Grade\b|\s+Student\s*ID\b|\s+ID\b|$)/i.exec(t);
+          if (nm && nm[1].trim().length >= 2) rawName = nm[1].trim();
+        }
+
+        // Section gates: ONLY read inside Subject I & Subject II, STOP before Awards / Service Points / Remarks
+        if (/\bSubject\s*(?:I{1,2}|1|2)\b/i.test(t) || (/\bSubject\b/i.test(t) && /\bScore\b/i.test(t))) {
+          inSubjectSection = true;
+          continue;
+        }
+        if (/^(?:awards?|honou?rs?|service\s*points?|attendance|days?\s*(?:attended|present)|total\s*(?:school\s*)?days?|advisor'?s?\s*(?:comment|remark)|homeroom\s+remark|grading\s+scale|key\s+to\s+behaviou?r)\b/i.test(t)) {
+          inSubjectSection = false;
+          continue;
+        }
+        if (!inSubjectSection) continue;
+
+        // Parse row: CourseName  Score(0-100)  [Behaviour(1-4)] (with optional trailing attendance column stripped)
+        const leftParts = ln.parts.filter((p) => p.x < 330);
+        const rowTxt = (leftParts.length ? leftParts.map((p) => p.text).join(" ") : t).replace(/\s+/g, " ").trim();
+        const rowM = /^(.+?)\s+(\d{1,3}(?:\.\d+)?)\s*%?(?:\s+(?:[1-4]|Excellent|Good|Satisfactory|Needs\s+Improvement))?\s*$/i.exec(rowTxt);
+        if (rowM) {
+          const cname = rowM[1].trim();
+          const markNum = Number(rowM[2]);
+          if (!trIsNonSubjectLine(cname) && Number.isFinite(markNum) && markNum >= 0 && markNum <= 100) {
+            const key = lc(cname);
+            if (!seenSubjects.has(key)) {
+              seenSubjects.add(key);
+              courses.push({ course: cname, mark: markNum });
+            }
+          }
+        }
       }
-    : null;
+      // Pull Attendance numbers from Page 1 flattened text if present
+      const fullTxt = lines.map((l) => l.text).join("\n");
+      const mAttRatio = /Days?\s*(?:Attended|Present)\s*[:：]?\s*(\d+)\s*(?:\/|of)\s*(\d+)/i.exec(fullTxt);
+      const mPres = /Days?\s*Present\s*[:：]?\s*(\d+)/i.exec(fullTxt);
+      const mAuth = /Authori[sz]ed(?:\s+Absen\w*)?\s*[:：]?\s*(\d+)/i.exec(fullTxt);
+      const mUnauth = /Unauthori[sz]ed(?:\s+Absen\w*)?\s*[:：]?\s*(\d+)/i.exec(fullTxt);
+      const mTot = /Total\s*(?:School\s*)?Days?\s*[:：]?\s*(\d+)/i.exec(fullTxt);
+      if (mPres && (mAuth || mUnauth)) {
+        const p = Number(mPres[1]), a = mAuth ? Number(mAuth[1]) : 0, x = mUnauth ? Number(mUnauth[1]) : 0;
+        attendance = { total: mTot ? Number(mTot[1]) : (p + a + x), present: p, auth: a, unauth: x, tardy: 0 };
+      } else if (mAttRatio) {
+        const p = Number(mAttRatio[1]), tot = Number(mAttRatio[2]);
+        attendance = { total: tot, present: p, auth: Math.max(0, tot - p), unauth: 0, tardy: 0 };
+      }
+    }
+    if (!courses.length) {
+      flattened = true;
+      warnings.push("Flattened or scanned PDF — click Copy & Paste to paste its Subject I & II marks.");
+    }
+  }
+
+  if (!rawName) {
+    const guessed = trGuessNameFromFilename(fileName);
+    if (guessed) rawName = guessed;
+  }
 
   // Match bobae against live roster (even without Student ID)
   const matched = trResolveStudent("", rawName);
@@ -2008,12 +2550,39 @@ function renderTrImport(body, main) {
           <input type="file" id="trFileIn" accept=".xlsx,.xls,.csv" style="max-width:300px">
           ${TR.bulkFileName ? `<p class="small" style="margin:8px 0 0">Loaded: <b>${esc(TR.bulkFileName)}</b></p>` : ""}
         </div>` : `
-        <div class="tr-paste-box" style="margin-top:0">
-          <p class="small" style="margin:0 0 6px"><b>Paste rows copied from Excel</b> (include the header row, or use <code>StudentID [Tab] Grade [Tab] AcademicYear [Tab] Course [Tab] S1 [Tab] S2</code> — Full Name works too if there is no Student ID).</p>
-          <textarea id="trBulkPasteArea" placeholder="StudentID\tFullName\tGrade\tAcademicYear\tCourse\tS1\tS2\tCredits&#10;WZFS270101\tAlex Kim\tG10\t2024-25\tIGCSE Mathematics\t89\t92\t&#10;WZFS270101\tAlex Kim\tG10\t2024-25\tArt\t91\t93\t1">${esc(TR.bulkPaste)}</textarea>
+        <div class="tr-paste-box" id="trBulkPasteBox" style="margin-top:0">
+          ${TR.bulkPasteSourceFile ? `<div class="notice info small" style="margin:0 0 8px"><b>Pasting from PDF:</b> ${esc(TR.bulkPasteSourceFile)} · Pick the bobae below, copy <b>Subject I &amp; II</b> from the PDF, and paste directly into the box.</div>` : ""}
+          <div class="row" style="align-items:flex-end;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+            <label style="flex:1;min-width:210px"><span>Target bobae (leave blank if pasting multi-student Excel rows)</span>
+              <select id="trBulkPasteSid">
+                <option value="">— Multi-student Excel paste (StudentID/Name in rows) —</option>
+                ${hsRoster.map((s) => `<option value="${esc(s.f.Title)}" ${TR.bulkPasteSid === s.f.Title ? "selected" : ""}>${esc(s.f.FullName)} (${esc(s.f.Grade)} · ${esc(s.f.Title)})</option>`).join("")}
+              </select>
+            </label>
+            <label style="width:90px"><span>Grade</span>
+              <select id="trBulkPasteGrade">
+                ${["G9", "G10", "G11", "G12"].map((g) => `<option value="${g}" ${TR.bulkPasteGrade === g ? "selected" : ""}>${g}</option>`).join("")}
+              </select>
+            </label>
+            <label style="width:110px"><span>Year</span>
+              <input id="trBulkPasteYear" value="${esc(TR.bulkPasteYear)}" placeholder="2024-25">
+            </label>
+            <label style="width:120px"><span>Semester</span>
+              <select id="trBulkPasteSem">
+                <option value="1" ${TR.bulkPasteSem === "1" ? "selected" : ""}>Fall (S1)</option>
+                <option value="2" ${TR.bulkPasteSem === "2" ? "selected" : ""}>Spring (S2)</option>
+                <option value="auto" ${TR.bulkPasteSem === "auto" ? "selected" : ""}>Both (S1 &amp; S2)</option>
+              </select>
+            </label>
+          </div>
+          <p class="small muted" style="margin:0 0 6px">${TR.bulkPasteSid
+            ? `Paste <b>Subject I &amp; II</b> lines straight from the report card PDF or Excel (e.g. <code>IGCSE Mathematics  88  1</code>). Behaviour scores (1–4) and Awards are ignored automatically.`
+            : `Paste multi-student rows from Excel (<code>StudentID [Tab] FullName [Tab] Grade [Tab] AcademicYear [Tab] Course [Tab] S1 [Tab] S2</code>), OR pick a <b>Target bobae</b> above to paste straight from a PDF.`}</p>
+          <textarea id="trBulkPasteArea" placeholder="${TR.bulkPasteSid ? "IGCSE Mathematics  88  1\nAS Global Perspectives  85  1\nPE  95  1" : "StudentID\tFullName\tGrade\tAcademicYear\tCourse\tS1\tS2\tCredits\nWZFS270101\tAlex Kim\tG10\t2024-25\tIGCSE Mathematics\t89\t92\t"}">${esc(TR.bulkPaste)}</textarea>
           <div class="tr-actions-bar" style="margin-top:8px">
             <button type="button" class="btn primary" id="trParseBulkPaste">Validate pasted rows</button>
             <button type="button" class="btn" id="trClearBulk">Clear</button>
+            <span id="trBulkPasteMsg" class="small muted"></span>
           </div>
         </div>`}
     </div>
@@ -2222,22 +2791,33 @@ function renderTrImport(body, main) {
       btn.onclick = () => {
         const d = TR.pdfDocs[Number(btn.dataset.pdfPaste)];
         if (!d) return;
+        const gNum = trGradeNum(d.grade);
+        const semStr = String(d.sem === 2 ? 2 : 1);
         if (d.sid) {
           const st = S.students.find((s) => s.f.Title === d.sid);
           if (st && st.f.Grade) TR.grade = st.f.Grade;
           TR.studentId = d.sid;
-          const gNum = trGradeNum(d.grade);
           TR.editGrade = gNum >= 9 && gNum <= 12 ? gNum : 9;
+          TR.editYear = d.year || (st ? trSuggestYear(st.f.Grade, TR.editGrade) : "");
           TR.editKey = "";
           TR.editDirty = false;
           TR.pasteOpen = true;
+          TR.pasteSem = semStr;
+          TR.pasteSourceFile = d.fileName || "";
+          TR.pasteFocus = true;
           TR.subTab = "student";
           viewTranscriptStudio(main);
-          flash("info", `Copy marks from "${d.fileName}" and paste them below for ${d.fullName || d.sid} (Grade ${TR.editGrade}).`);
+          flash("info", `Ready to paste Subject I & II marks from "${d.fileName}" for ${d.fullName || d.sid} (Grade ${TR.editGrade}, ${semStr === "2" ? "Spring S2" : "Fall S1"}).`);
         } else {
+          TR.bulkPasteSid = "";
+          TR.bulkPasteGrade = gNum >= 9 && gNum <= 12 ? `G${gNum}` : "G10";
+          TR.bulkPasteYear = d.year || "";
+          TR.bulkPasteSem = semStr;
+          TR.bulkPasteSourceFile = d.fileName || "";
+          TR.bulkPasteFocus = true;
           TR.bulkMode = "paste";
           renderTrImport(body, main);
-          flash("info", `Select the bobae in Report Card PDFs to jump straight to their section, or paste marks here for "${d.fileName}".`);
+          flash("info", `Pick the bobae below and paste Subject I & II marks from "${d.fileName}".`);
         }
       };
     });
@@ -2330,13 +2910,71 @@ function renderTrImport(body, main) {
     drop.ondragleave = () => drop.classList.remove("over");
     drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); handleFile(e.dataTransfer.files[0]); };
   } else {
-    $("#trBulkPasteArea", body).oninput = (e) => { TR.bulkPaste = e.target.value; };
+    const bpArea = $("#trBulkPasteArea", body);
+    const bpSid = $("#trBulkPasteSid", body);
+    const bpGrade = $("#trBulkPasteGrade", body);
+    const bpYear = $("#trBulkPasteYear", body);
+    const bpSem = $("#trBulkPasteSem", body);
+    const bpMsg = $("#trBulkPasteMsg", body);
+    const updateBulkPasteHint = () => {
+      if (!bpMsg) return;
+      if (!String(TR.bulkPaste || "").trim()) { bpMsg.textContent = ""; return; }
+      if (TR.bulkPasteSid) {
+        const { parsed } = trParseQuickPaste(TR.bulkPaste, TR.bulkPasteSem);
+        bpMsg.innerHTML = parsed.length
+          ? `<span class="tr-status-ok">Detected <b>${parsed.length}</b> subject${parsed.length === 1 ? "" : "s"} — click Validate pasted rows</span>`
+          : `<span class="tr-status-warn">No subject marks detected yet.</span>`;
+      } else {
+        const raw = trParseBulkPasteText(TR.bulkPaste);
+        bpMsg.innerHTML = raw.length ? `<span>${raw.length} line(s) ready to validate</span>` : "";
+      }
+    };
+    if (bpSid) bpSid.onchange = (e) => {
+      TR.bulkPasteSid = e.target.value;
+      const st = S.students.find((s) => s.f.Title === TR.bulkPasteSid);
+      if (st && TR.bulkPasteGrade && !TR.bulkPasteYear) TR.bulkPasteYear = trSuggestYear(st.f.Grade, trGradeNum(TR.bulkPasteGrade));
+      renderTrImport(body, main);
+    };
+    if (bpGrade) bpGrade.onchange = (e) => { TR.bulkPasteGrade = e.target.value; };
+    if (bpYear) bpYear.oninput = (e) => { TR.bulkPasteYear = e.target.value; };
+    if (bpSem) bpSem.onchange = (e) => { TR.bulkPasteSem = e.target.value; updateBulkPasteHint(); };
+    bpArea.oninput = (e) => { TR.bulkPaste = e.target.value; updateBulkPasteHint(); };
+    updateBulkPasteHint();
+    if (TR.bulkPasteFocus) {
+      TR.bulkPasteFocus = false;
+      setTimeout(() => {
+        const box = $("#trBulkPasteBox", body);
+        if (box) box.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (bpArea) bpArea.focus();
+      }, 60);
+    }
     $("#trParseBulkPaste", body).onclick = () => {
-      const raw = trParseBulkPasteText(TR.bulkPaste);
+      let raw;
+      if (TR.bulkPasteSid) {
+        const st = S.students.find((s) => s.f.Title === TR.bulkPasteSid);
+        const { parsed } = trParseQuickPaste(TR.bulkPaste, TR.bulkPasteSem);
+        raw = parsed.map((p) => ({
+          StudentID: TR.bulkPasteSid,
+          FullName: st ? st.f.FullName : "",
+          Grade: TR.bulkPasteGrade || "G10",
+          AcademicYear: TR.bulkPasteYear || (st ? trSuggestYear(st.f.Grade, trGradeNum(TR.bulkPasteGrade || "G10")) : ""),
+          Course: p.course,
+          S1: p.s1,
+          S2: p.s2,
+          Credits: p.credits,
+        }));
+        if (!raw.length) {
+          TR.bulkParsed = { valid: [], errors: ["No Subject I / II marks were recognized in the pasted text. Check that each line has a course name and a 0–100 score."] };
+          renderTrImport(body, main);
+          return;
+        }
+      } else {
+        raw = trParseBulkPasteText(TR.bulkPaste);
+      }
       TR.bulkParsed = trValidateBulkRawRows(raw, "Paste");
       renderTrImport(body, main);
     };
-    $("#trClearBulk", body).onclick = () => { TR.bulkPaste = ""; TR.bulkParsed = null; renderTrImport(body, main); };
+    $("#trClearBulk", body).onclick = () => { TR.bulkPaste = ""; TR.bulkPasteSourceFile = ""; TR.bulkParsed = null; renderTrImport(body, main); };
   }
 
   if (parsed && (parsed.valid.length || (parsed.attendanceUpdates && parsed.attendanceUpdates.length))) {
@@ -2407,7 +3045,7 @@ function renderTrImport(body, main) {
               Title: sid,
               StudentID: sid,
               FullName: (st && st.f.FullName) || list[0].fullName || "",
-              Attendance: trSerializeInfoPayload(mergedAtt, info.overrides, info.cbBasis, info.cbNote),
+              Attendance: trSerializeInfoPayload(mergedAtt, info.overrides, info.cbBasis, info.cbNote, info.noExam, info.noExamOff),
             };
             if (existingItem && existingItem.id) {
               attReqs.push({ method: "PATCH", url: `${itemsUrl(L.transcriptInfo)}/${existingItem.id}/fields`, body: fields });
@@ -2464,6 +3102,7 @@ function renderTrSettings(body, main) {
     customCredits: T0.customCredits.map((r) => ({ ...r })),
     cambridgeBasis: T0.cambridgeBasis,
     cambridgeNotes: { ...T0.cambridgeNotes },
+    mediumNote: T0.mediumNote,
   };
 
   const paint = () => {
@@ -2567,22 +3206,28 @@ function renderTrSettings(body, main) {
       </div>
 
       <div class="card no-print">
-        <h3 style="margin-top:0">4 · Cambridge Marks Basis Footnote (IGCSE / AS / A-Level)</h3>
-        <p class="small muted">Printed cleanly beneath Section 4 (Grading Scale Conversion) so universities and families know whether IGCSE, AS, and A-Level grades are purely school-based marks or include official Cambridge examination results.</p>
+        <h3 style="margin-top:0">4 · Transcript Notes (Cambridge Superscript ¹ &amp; Medium of Instruction)</h3>
+        <p class="small muted">Printed cleanly beneath Section 4 (Grading Scale Conversion). Tick <b>No Exam¹</b> on any Cambridge course in the Student view to add superscript <b>¹</b> (e.g. <i>AS Economics¹</i>) and display the school-based assessment note automatically.</p>
         <div class="row" style="margin-bottom:10px">
-          <label style="max-width:380px"><span>Default basis for all transcripts</span>
+          <label style="max-width:440px"><span>Default note mode for all transcripts</span>
             <select id="tsCbBasis">
-              <option value="school" ${working.cambridgeBasis === "school" ? "selected" : ""}>School-based internal marks only (default)</option>
-              <option value="cambridge" ${working.cambridgeBasis === "cambridge" ? "selected" : ""}>Includes official Cambridge exam results</option>
-              <option value="none" ${working.cambridgeBasis === "none" ? "selected" : ""}>Do not print a footnote by default</option>
+              <option value="auto" ${working.cambridgeBasis === "auto" ? "selected" : ""}>Auto — Note ¹ when No Exam¹ is ticked + English medium note (default)</option>
+              <option value="school" ${working.cambridgeBasis === "school" ? "selected" : ""}>Always print school-based assessment note + English medium note</option>
+              <option value="cambridge" ${working.cambridgeBasis === "cambridge" ? "selected" : ""}>Includes official Cambridge exam results + English medium note</option>
+              <option value="none" ${working.cambridgeBasis === "none" ? "selected" : ""}>Do not print notes by default</option>
             </select>
           </label>
         </div>
+        <div style="margin-bottom:10px">
+          <label><span>Medium of instruction note (shown on every transcript)</span>
+            <textarea id="tsMedNote" rows="2" maxlength="400">${esc(working.mediumNote)}</textarea>
+          </label>
+        </div>
         <div class="tr-split">
-          <label><span>Footnote wording — School-based internal marks only</span>
+          <label><span>Superscript ¹ note — Internal / school-based assessment only</span>
             <textarea id="tsCbSchool" rows="3" maxlength="400">${esc(working.cambridgeNotes.school)}</textarea>
           </label>
-          <label><span>Footnote wording — Includes official Cambridge exam results</span>
+          <label><span>Optional note — Includes official Cambridge exam results</span>
             <textarea id="tsCbCambridge" rows="3" maxlength="400">${esc(working.cambridgeNotes.cambridge)}</textarea>
           </label>
         </div>
@@ -2599,6 +3244,7 @@ function renderTrSettings(body, main) {
     $("#tsShowSig", body).onchange = (e) => { working.registrar.showSig = e.target.checked; };
     $("#tsGpaMode", body).onchange = (e) => { working.gpaMode = e.target.value; };
     $("#tsCbBasis", body).onchange = (e) => { working.cambridgeBasis = e.target.value; };
+    $("#tsMedNote", body).oninput = (e) => { working.mediumNote = e.target.value; };
     $("#tsCbSchool", body).oninput = (e) => { working.cambridgeNotes.school = e.target.value; };
     $("#tsCbCambridge", body).oninput = (e) => { working.cambridgeNotes.cambridge = e.target.value; };
 
@@ -2638,6 +3284,7 @@ function renderTrSettings(body, main) {
       working.customCredits = [];
       working.cambridgeBasis = d.cambridgeBasis;
       working.cambridgeNotes = { ...d.cambridgeNotes };
+      working.mediumNote = d.mediumNote;
       flash("warn", "Loaded school defaults into the form — click Save Transcript Settings to apply.");
       paint();
     };
@@ -2658,11 +3305,12 @@ function renderTrSettings(body, main) {
         gpaMode: working.gpaMode === "banded" ? "banded" : "linear",
         scale: cleanScale,
         customCredits: cleanCustom,
-        cambridgeBasis: ["school", "cambridge", "none"].includes(working.cambridgeBasis) ? working.cambridgeBasis : "school",
+        cambridgeBasis: ["auto", "school", "cambridge", "none"].includes(working.cambridgeBasis) ? working.cambridgeBasis : "auto",
         cambridgeNotes: {
           school: String(working.cambridgeNotes.school || "").trim(),
           cambridge: String(working.cambridgeNotes.cambridge || "").trim(),
         },
+        mediumNote: String(working.mediumNote || "").trim(),
       };
       const fields = {
         Title: TR_CONFIG_ID,

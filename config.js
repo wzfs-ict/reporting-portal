@@ -218,11 +218,12 @@ window.APP_CONFIG = {
     "gparker@zhongshischool.org": "Gregg Parker", "randy@zhongshischool.org": "Randy Wang", "gliu@zhongshischool.org": "Grace Liu",
     "w_reacher@zhongshischool.org": "Reacher Williams",
     "bbirkenstock@zhongshischool.org": "Brendon Birkenstock", "eduarte@zhongshischool.org": "Eri Duarte", "kyang@zhongshischool.org": "Kimberly Yang",
+    "dwakit@zhongshischool.org": "Diana Joy Wakit",
   },
   // Teaching staff — pre-fills Setup → Permissions (the "Reporting Staff" group).
   staff: [
     // Primary School
-    "xtobias@zhongshischool.org", "schoe@zhongshischool.org", "smuivah@zhongshischool.org",
+    "xtobias@zhongshischool.org", "dwakit@zhongshischool.org", "schoe@zhongshischool.org", "smuivah@zhongshischool.org",
     "msiao@zhongshischool.org", "mmabini@zhongshischool.org", "osubira@zhongshischool.org",
     "lrodriguez@zhongshischool.org", "bbirkenstock@zhongshischool.org",
     "eduarte@zhongshischool.org",      // Eri Duarte — PE (Athletics Director)
@@ -245,7 +246,7 @@ window.APP_CONFIG = {
   // comma-separated — everyone listed can see and correct the whole grade.
   // Blank email = not yet confirmed. Edit on the Setup tab.
   advisors: {
-    "G1":   { name: "Mrs. Xochitl Tobias",  co: "Ms. So Yeong Choe, Mrs. Grace Liu", email: "xtobias@zhongshischool.org, schoe@zhongshischool.org, gliu@zhongshischool.org" },
+    "G1":   { name: "Ms. Diana Joy Wakit",  co: "Ms. So Yeong Choe, Mrs. Grace Liu", email: "dwakit@zhongshischool.org, schoe@zhongshischool.org, gliu@zhongshischool.org" },
     "G2":   { name: "Ms. Singchon Muivah",  co: "Mrs. Alisa Wang",  email: "smuivah@zhongshischool.org, awang@zhongshischool.org" },
     "G3":   { name: "Mrs. Mailyn Siao",     co: "Mrs. Sasha Liu",   email: "msiao@zhongshischool.org, sliu@zhongshischool.org" },
     "G4":   { name: "Mrs. Margaret Mabini", co: "Mrs. Chloe Guo",   email: "mmabini@zhongshischool.org, cguo@zhongshischool.org" },
@@ -280,12 +281,21 @@ window.APP_CONFIG = {
   // average is credit-weighted over the courses that have a mark (S1 = Fall, S2 = Spring; N/A courses are left out).
   transcript: {
     school: "WEIHAI ZHONGSHI FOREIGN SCHOOL",
+    schoolCn: "威海中世外籍人员子女学校",
     title: "Official High School Transcript",
+    schoolLogo: "cert/wzfs-logo.png",
+    wascLogo: "cert/wasc-logo.png",
     address: "42 East Jiangsu Road, New Industrial District, Weihai, Shandong, China 264211",
     contact: "TEL: +86-631-599-6381      E-MAIL: wzfs@zhongshischool.org",
     web: "www.zhongshischool.org",
     registrar: { name: "Ryan Park", title: "Registrar", sig: "cert/sig-registrar.png", showSig: true },
     gpaMode: "linear",
+    cambridgeBasis: "auto",
+    cambridgeNotes: {
+      school: "This grade reflects internal, school-based assessment only. The student did not sit for the external Cambridge examination for this subject.",
+      cambridge: "Grades reported for IGCSE, AS, and A-Level courses incorporate official Cambridge International examination results alongside WZFS school-based assessments.",
+    },
+    mediumNote: "With the exception of Chinese language courses, the medium of instruction and assessment at WZFS is English.",
     footer: ["Transcript not valid without school seal", "Fully Accredited by the Accrediting Commission for Schools, Western Association of Schools and Colleges"],
     // Credit by course name, first match wins (Ryan Park's "Criteria for Credit Point").
     // AS Global Perspectives (1) comes before general AS / A Level (2). Art & Music default to 0.25 unless overridden to 1 (major) or prefixed IGCSE/AS/A2.
