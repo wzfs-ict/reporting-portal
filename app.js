@@ -2868,12 +2868,20 @@ function bindYearTools() {
     ];
     const missingStdRoles = standardRoles.filter((r) => !allNow.some((c) => c.f.Active !== false && lc(c.f.Title) === lc(r.title) && lc(c.f.Category || "") === lc(defaultServiceCat)));
 
+    const prevScrollY = window.scrollY;
+    const prevOpen = {
+      audBox: $("#audBox")?.open,
+      audSimilarBox: $("#audSimilarBox")?.open,
+      audHiddenBox: $("#audHiddenBox")?.open,
+      svcStdBox: $("#svcStdBox")?.open,
+      svcMoveBox: $("#svcMoveBox")?.open,
+    };
     const rowMeta = (c) => {
       const used = aud.usedCount(c);
       return `<b>${esc(c.f.Title)}</b> <span class="muted">· ${esc(c.f.Category || "No category")} · ${esc(c.f.CertificateType || "—")} · ${seasonLabel(c.f.Season)}${used ? ` · given ${used}× this sem` : ""}</span>`;
     };
     const auditHtml = `
-      <details id="audBox" style="margin:0 0 10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${aud.exact.length ? "open" : ""}>
+      <details id="audBox" style="margin:0 0 10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${(prevOpen.audBox !== undefined ? prevOpen.audBox : aud.exact.length > 0) ? "open" : ""}>
         <summary style="cursor:pointer; font-weight:600">
           Duplicate check: ${aud.exact.length ? `<span style="color:var(--warn)">${aud.exact.length} exact duplicate group(s)</span>` : "0 exact duplicates"} <span class="small muted">(${aud.activeCount} active${hiddenItems.length ? `, ${hiddenItems.length} hidden` : ""})</span>
         </summary>
@@ -2886,21 +2894,21 @@ function bindYearTools() {
           ${aud.exact.length ? `<div class="small" style="margin-bottom:10px"><b>Exact duplicates (same title):</b>
             <ul style="margin:4px 0 0; padding-left:18px">${aud.exact.map((grp) => `<li style="margin-bottom:6px">${grp.map((c) => `<div>${rowMeta(c)} <button type="button" class="btn small" data-aud-hide="${c.id}" style="padding:1px 7px;margin-left:6px">Hide</button> <button type="button" class="btn small danger" data-cat-del="${c.id}" style="padding:1px 7px">Remove</button></div>`).join("")}</li>`).join("")}</ul>
           </div>` : `<p class="small muted" style="margin:0 0 8px">No exact duplicate titles among active awards.</p>`}
-          ${aud.similar.length ? `<details class="small" style="margin-bottom:8px"><summary style="cursor:pointer" class="muted">Optional: ${aud.similar.length} similar-wording pair(s) (open only if needed)</summary>
+          ${aud.similar.length ? `<details id="audSimilarBox" class="small" style="margin-bottom:8px" ${prevOpen.audSimilarBox ? "open" : ""}><summary style="cursor:pointer" class="muted">Optional: ${aud.similar.length} similar-wording pair(s) (open only if needed)</summary>
             <ul style="margin:6px 0 0; padding-left:18px">${aud.similar.slice(0, 40).map((pair) => `<li style="margin-bottom:6px">
               <div class="muted">${esc(pair.reason)}:</div>
               <div>1) ${rowMeta(pair.a)} <button type="button" class="btn small" data-aud-hide="${pair.a.id}" style="padding:1px 7px;margin-left:6px">Hide</button></div>
               <div>2) ${rowMeta(pair.b)} <button type="button" class="btn small" data-aud-hide="${pair.b.id}" style="padding:1px 7px;margin-left:6px">Hide</button></div>
             </li>`).join("")}${aud.similar.length > 40 ? `<li class="muted">…and ${aud.similar.length - 40} more.</li>` : ""}</ul>
           </details>` : ""}
-          ${hiddenItems.length ? `<details class="small" style="margin-bottom:8px"><summary style="cursor:pointer" class="muted">Hidden awards (${hiddenItems.length})</summary>
+          ${hiddenItems.length ? `<details id="audHiddenBox" class="small" style="margin-bottom:8px" ${prevOpen.audHiddenBox ? "open" : ""}><summary style="cursor:pointer" class="muted">Hidden awards (${hiddenItems.length})</summary>
             <ul style="margin:6px 0 0; padding-left:18px">${hiddenItems.map((c) => `<li>${rowMeta(c)} <button type="button" class="btn small" data-aud-show="${c.id}" style="padding:1px 7px;margin-left:6px">Show again</button> <button type="button" class="btn small danger" data-cat-del="${c.id}" style="padding:1px 7px">Remove</button></li>`).join("")}</ul>
           </details>` : ""}
         </div>
       </details>`;
 
     const serviceBoxHtml = `
-      <details id="svcStdBox" style="margin:0 0 12px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${!hasGeneralTA || aud.wrongExternal.length ? "open" : ""}>
+      <details id="svcStdBox" style="margin:0 0 12px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${(prevOpen.svcStdBox !== undefined ? prevOpen.svcStdBox : (!hasGeneralTA || aud.wrongExternal.length > 0)) ? "open" : ""}>
         <summary style="cursor:pointer; font-weight:600">
           Standardise Service Points &amp; Teacher Assistant
           <span class="small muted">(${aud.serviceList.length} Service Points item${aud.serviceList.length === 1 ? "" : "s"}${aud.wrongExternal.length ? ` · ${aud.wrongExternal.length} external award(s) mis-tagged` : ""}${gradeSpecificSvc.length ? ` · ${gradeSpecificSvc.length} grade-specific` : ""})</span>
@@ -2935,7 +2943,7 @@ function bindYearTools() {
             </div>` : ""}
 
           ${serviceToMove.length ? `
-            <details class="small" style="margin-bottom:10px">
+            <details id="svcMoveBox" class="small" style="margin-bottom:10px" ${prevOpen.svcMoveBox ? "open" : ""}>
               <summary style="cursor:pointer" class="muted">Service Points items currently in other categories (${serviceToMove.length}) — categories like Class Officers or Student Council can stay as they are</summary>
               <ul style="margin:6px 0 0; padding-left:18px">${serviceToMove.map((c) => `<li style="margin-bottom:4px">${rowMeta(c)}
                 <button type="button" class="btn small" data-svc-move="${c.id}" style="padding:1px 7px;margin-left:6px">Move to ${esc(defaultServiceCat)}</button>
@@ -2959,6 +2967,7 @@ function bindYearTools() {
 
     const awAudBox = $("#mgAwardAudit");
     if (awAudBox) awAudBox.innerHTML = `${auditHtml}${serviceBoxHtml}`;
+    if (prevOpen.audBox !== undefined || prevOpen.svcStdBox !== undefined) window.scrollTo(0, prevScrollY);
     const badgeEl = $("#s5CleanBadge");
     if (badgeEl) {
       const cleanCount = aud.exact.length + aud.wrongExternal.length + (!hasGeneralTA ? 1 : 0);
