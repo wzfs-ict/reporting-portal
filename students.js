@@ -1,20 +1,21 @@
 /* ════════════════════════════════════════════════════════════════
    WZFS Student Administration Studio (students.js)
-   Lazy-loaded ONLY when an authorized admin (ICT / Report Team:
-   Glen, Keating, Ryan, Peter, Andy) opens the "Bobaes" tab.
-   Zero footprint and zero API calls for teachers, advisors,
-   principals, and bobaes.
+   Lazy-loaded ONLY when authorized staff (ICT / Report Team:
+   Glen, Keating, Ryan, Peter, Andy — direct edit + approver;
+   Leadership: Arsenio, Daniel — view, export + submit for approval)
+   open the "Bobaes" tab.
    ════════════════════════════════════════════════════════════════ */
 
-const SA_TRANSPORT_PRESETS = ["Personal Trans", "School Bus", "Dorm"];
+const SA_TRANSPORT_PRESETS = ["Personal Trans", "BUS 1", "BUS 2", "Dorm"];
+const SA_REQUESTS_TITLE = "studentRequests";
 
 const SA = {
-  subTab: "directory",       // "directory" | "add" | "master" | "pictures" | "promote"
+  subTab: "directory",       // "directory" | "add" | "master" | "pictures" | "promote" | "approvals"
   q: "",
   grade: "ALL",
   status: "Active",          // "Active" | "Withdrawn" | "ALL"
   program: "ALL",            // "ALL" | "WZFS" | "ZSA"
-  transport: "ALL",          // "ALL" | "Personal Trans" | "School Bus" | "Dorm" | "__NONE__"
+  transport: "ALL",          // "ALL" | preset | "__NONE__"
   missingPhoto: false,
   editId: null,              // SharePoint item id currently open in editor
   confirmLeaveId: null,      // Inline 2-click confirm for Mark Left in Directory table
@@ -25,6 +26,12 @@ const SA = {
   colsChecked: false,
   hasKoreanCol: true,
   hasTransportCol: true,
+  // Pending approval requests (stored in Reporting Settings -> studentRequests)
+  requests: [],
+  requestsLoaded: false,
+  // Korean & Transport Excel supplement panel
+  showImportPanel: false,
+  importPreview: null,
   // Add Bobae form state
   addProgram: "WZFS",        // "WZFS" | "ZSA"
   addGrade: "G1",
@@ -44,6 +51,10 @@ const SA = {
   photoDriveId: null,
   busy: false,
 };
+
+function saIsDirect() {
+  return typeof canStudentAdminDirect === "function" ? canStudentAdminDirect() : isReportTeam();
+}
 
 // ── Academic year & WZFS Student ID engine ──────────────────────
 // Rule agreed by WZFS:
@@ -378,8 +389,366 @@ function saRenderColBanner(main) {
   }
 }
 
+function saTransportOptions() {
+  const seen = new Set(SA_TRANSPORT_PRESETS.map(lc));
+  const out = [...SA_TRANSPORT_PRESETS];
+  for (const s of S.students || []) {
+    const v = String((s.f && s.f.Transport) || "").trim();
+    if (v && !seen.has(lc(v))) {
+      seen.add(lc(v));
+      out.push(v);
+    }
+  }
+  return out;
+}
+
 function saTransportDatalistHtml() {
-  return `<datalist id="saTransportList">${SA_TRANSPORT_PRESETS.map((v) => `<option value="${esc(v)}"></option>`).join("")}</datalist>`;
+  return `<datalist id="saTransportList">${saTransportOptions().map((v) => `<option value="${esc(v)}"></option>`).join("")}</datalist>`;
+}
+
+// ── Pending Approval Requests (Reporting Settings -> studentRequests) ──
+async function saLoadRequests() {
+  try {
+    const items = await readList(L.settings);
+    const row = items.find((x) => x.f.Title === SA_REQUESTS_TITLE);
+    let arr = [];
+    if (row && row.f.Json) {
+      const parsed = JSON.parse(row.f.Json);
+      if (Array.isArray(parsed)) arr = parsed;
+    }
+    SA.requests = arr;
+    SA.requestsLoaded = true;
+    return arr;
+  } catch (_) {
+    SA.requestsLoaded = true;
+    return SA.requests || [];
+  }
+}
+
+async function saMutateRequests(mutator) {
+  if (S.viewAs) throw new Error("Preview only: switch back to yourself first.");
+  const items = await readList(L.settings);
+  const row = items.find((x) => x.f.Title === SA_REQUESTS_TITLE);
+  let arr = [];
+  if (row && row.f.Json) {
+    try {
+      const parsed = JSON.parse(row.f.Json);
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch (_) { arr = []; }
+  }
+  const next = (await mutator(arr)) || arr;
+  // Keep all pending requests + latest 30 resolved requests so Settings JSON stays lean
+  const pending = next.filter((r) => r.status === "pending");
+  const resolved = next
+    .filter((r) => r.status !== "pending")
+    .sort((a, b) => String(b.resolvedAt || b.requestedAt || "").localeCompare(String(a.resolvedAt || a.requestedAt || "")))
+    .slice(0, 30);
+  const trimmed = [...pending, ...resolved];
+  const Json = JSON.stringify(trimmed);
+  if (row) await graph("PATCH", `${itemsUrl(L.settings)}/${row.id}/fields`, { Json });
+  else await graph("POST", itemsUrl(L.settings), { fields: { Title: SA_REQUESTS_TITLE, Json } });
+  SA.requests = trimmed;
+  SA.requestsLoaded = true;
+  return trimmed;
+}
+
+function saPendingRequests() {
+  return (SA.requests || []).filter((r) => r.status === "pending");
+}
+
+function saMyRequests() {
+  return (SA.requests || []).filter((r) => lc(r.requestedBy) === lc(S.me));
+}
+
+async function saSubmitRequest({ type, student, fields, note, addMeta }) {
+  const req = {
+    id: `req_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    type,
+    status: "pending",
+    requestedBy: S.me,
+    requestedByName: (typeof nameOf === "function" ? nameOf(S.me) : "") || S.meName || S.me,
+    requestedAt: new Date().toISOString(),
+    studentItemId: student ? student.id : null,
+    studentId: student ? String(student.f.Title || "") : String((fields && fields.Title) || ""),
+    studentName: student ? String(student.f.FullName || "") : String((fields && fields.FullName) || ""),
+    grade: student ? String(student.f.Grade || "") : String((fields && fields.Grade) || ""),
+    before: student ? {
+      Title: student.f.Title || "",
+      FullName: student.f.FullName || "",
+      KoreanName: student.f.KoreanName || "",
+      CalledName: student.f.CalledName || "",
+      CertificateName: student.f.CertificateName || "",
+      Grade: student.f.Grade || "",
+      Department: student.f.Department || "",
+      Transport: student.f.Transport || "",
+      DOB: student.f.DOB || "",
+      Email: student.f.Email || "",
+      Joined: student.f.Joined || "",
+      Status: student.f.Status || "Active",
+    } : null,
+    fields: fields || {},
+    addMeta: addMeta || null,
+    note: String(note || "").trim(),
+  };
+  await saMutateRequests((arr) => {
+    arr.unshift(req);
+    return arr;
+  });
+  return req;
+}
+
+async function saCancelRequest(reqId) {
+  await saMutateRequests((arr) => {
+    const target = arr.find((r) => r.id === reqId && r.status === "pending");
+    if (!target) throw new Error("This request is no longer pending.");
+    if (!saIsDirect() && lc(target.requestedBy) !== lc(S.me)) throw new Error("You can only cancel your own request.");
+    target.status = "cancelled";
+    target.resolvedBy = S.me;
+    target.resolvedByName = (typeof nameOf === "function" ? nameOf(S.me) : "") || S.meName || S.me;
+    target.resolvedAt = new Date().toISOString();
+    return arr;
+  });
+}
+
+async function saDeclineRequest(reqId, reason) {
+  if (!saIsDirect()) throw new Error("Only Administration can decline requests.");
+  await saMutateRequests((arr) => {
+    const target = arr.find((r) => r.id === reqId && r.status === "pending");
+    if (!target) throw new Error("This request is no longer pending.");
+    target.status = "declined";
+    target.resolvedBy = S.me;
+    target.resolvedByName = (typeof nameOf === "function" ? nameOf(S.me) : "") || S.meName || S.me;
+    target.resolvedAt = new Date().toISOString();
+    target.declineReason = String(reason || "").trim();
+    return arr;
+  });
+}
+
+async function saApproveRequest(reqId) {
+  if (!saIsDirect()) throw new Error("Only Administration can approve requests.");
+  await saLoadRequests();
+  const req = (SA.requests || []).find((r) => r.id === reqId && r.status === "pending");
+  if (!req) throw new Error("This request was already processed.");
+
+  let assignedId = req.studentId || "";
+  if (req.type === "add") {
+    const live = await readList(L.students);
+    S.students = live;
+    const isZsa = Boolean((req.addMeta && req.addMeta.isZsa) || req.fields.Grade === "ZSA");
+    const freshNext = saComputeNextId(live, {
+      isZsa,
+      grade: isZsa ? "ZSA" : (req.fields.Grade || "G1"),
+      academicGrade: (req.addMeta && req.addMeta.academicGrade) || "G10",
+      academicYear: P().academicYear,
+    });
+    assignedId = freshNext.id;
+    const payload = { ...req.fields, Title: assignedId, Status: "Active" };
+    if (!SA.hasKoreanCol) delete payload.KoreanName;
+    if (!SA.hasTransportCol) delete payload.Transport;
+    await graph("POST", itemsUrl(L.students), { fields: payload });
+  } else {
+    const live = await readList(L.students);
+    S.students = live;
+    const target = live.find((s) => s.id === req.studentItemId) || live.find((s) => lc(s.f.Title) === lc(req.studentId));
+    if (!target) throw new Error(`Bobae ${req.studentId || req.studentName} was not found in SharePoint.`);
+    const payload = { ...req.fields };
+    if (!SA.hasKoreanCol) delete payload.KoreanName;
+    if (!SA.hasTransportCol) delete payload.Transport;
+    await graph("PATCH", `${itemsUrl(L.students)}/${target.id}/fields`, payload);
+    assignedId = payload.Title || target.f.Title;
+  }
+
+  await saRefreshStudents();
+  await saMutateRequests((arr) => {
+    const t = arr.find((r) => r.id === reqId);
+    if (t) {
+      t.status = "approved";
+      t.assignedId = assignedId;
+      t.resolvedBy = S.me;
+      t.resolvedByName = (typeof nameOf === "function" ? nameOf(S.me) : "") || S.meName || S.me;
+      t.resolvedAt = new Date().toISOString();
+    }
+    return arr;
+  });
+  return { req, assignedId };
+}
+
+function saDiffRows(req) {
+  const labels = {
+    Title: "Student ID", FullName: "Full name", KoreanName: "Korean name", CalledName: "Called name",
+    CertificateName: "Certificate name", Grade: "Grade", Department: "Department", Transport: "Transport",
+    DOB: "Date of birth", Email: "Email", Joined: "Joined", Status: "Status",
+  };
+  const before = req.before || {};
+  const after = req.fields || {};
+  const out = [];
+  for (const k of Object.keys(after)) {
+    const oldVal = String(before[k] || "").trim();
+    const newVal = String(after[k] || "").trim();
+    if (req.type === "add") {
+      if (newVal) out.push({ label: labels[k] || k, oldVal: "", newVal });
+    } else if (oldVal !== newVal) {
+      out.push({ label: labels[k] || k, oldVal: oldVal || "—", newVal: newVal || "—" });
+    }
+  }
+  return out;
+}
+
+// ── Smart Korean Name & Transport Excel Importer ────────────────
+function saNormKey(s) {
+  return String(s || "").toLowerCase().replace(/\([^)]*\)/g, "").replace(/[^a-z0-9\uac00-\ud7a3]/g, "");
+}
+
+function saNormDobIso(v) {
+  const s = String(v || "").trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
+  if (m) {
+    const yr = m[3].length === 2 ? `20${m[3]}` : m[3];
+    return `${yr}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  }
+  return "";
+}
+
+function saMatchRowToStudent(row, students) {
+  const sid = String(row.sid || "").trim();
+  if (sid) {
+    const byId = students.find((s) => lc(s.f.Title) === lc(sid));
+    if (byId) return byId;
+  }
+  const gNorm = lc(row.grade).replace(/\s+/g, "");
+  const inGrade = gNorm ? students.filter((s) => lc(s.f.Grade).replace(/\s+/g, "") === gNorm) : students;
+  const pool = inGrade.length ? inGrade : students;
+
+  const fullK = saNormKey(row.fullName);
+  const calledK = saNormKey(row.calledName);
+  const dobIso = saNormDobIso(row.dob);
+
+  if (fullK) {
+    const exactFull = pool.filter((s) => saNormKey(s.f.FullName) === fullK);
+    if (exactFull.length === 1) return exactFull[0];
+    if (exactFull.length > 1 && calledK) {
+      const narrowed = exactFull.find((s) => saNormKey(s.f.CalledName) === calledK);
+      if (narrowed) return narrowed;
+    }
+  }
+  if (calledK) {
+    const exactCalled = pool.filter((s) => saNormKey(s.f.CalledName) === calledK);
+    if (exactCalled.length === 1) return exactCalled[0];
+    if (exactCalled.length > 1 && fullK) {
+      const surname = String(row.fullName || "").trim().split(/\s+/).slice(-1)[0] || "";
+      const snKey = saNormKey(surname);
+      const bySn = exactCalled.filter((s) => snKey && saNormKey(s.f.FullName).includes(snKey));
+      if (bySn.length === 1) return bySn[0];
+    }
+  }
+  if (dobIso) {
+    const byDob = pool.filter((s) => saNormDobIso(s.f.DOB) === dobIso);
+    if (byDob.length === 1) return byDob[0];
+  }
+  if (fullK && calledK) {
+    const surname = String(row.fullName || "").trim().split(/\s+/).slice(-1)[0] || "";
+    const snKey = saNormKey(surname);
+    const fuzzy = pool.filter((s) => snKey && saNormKey(s.f.FullName).includes(snKey) && saNormKey(s.f.CalledName) === calledK);
+    if (fuzzy.length === 1) return fuzzy[0];
+  }
+  return null;
+}
+
+async function saPreviewKoreanTransportFile(file) {
+  await loadXlsx();
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type: "array" });
+  const sheetName = wb.SheetNames.find((n) => /korean|transport|student/i.test(n)) || wb.SheetNames[0];
+  const raw = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: "" });
+  const pick = (r, ...keys) => {
+    for (const k of keys) {
+      const found = Object.keys(r).find((rk) => lc(rk).replace(/[\s_-]+/g, "") === lc(k).replace(/[\s_-]+/g, ""));
+      if (found && String(r[found] ?? "").trim() !== "") return String(r[found]).trim();
+    }
+    return "";
+  };
+
+  const updates = [];
+  const unmatched = [];
+  let matchedCount = 0;
+  let unchangedCount = 0;
+  let koreanCount = 0;
+  let transportCount = 0;
+  let dobCount = 0;
+
+  for (const r of raw) {
+    const entry = {
+      sid: pick(r, "Student_ID", "StudentID", "ID"),
+      grade: pick(r, "Grade"),
+      fullName: pick(r, "Full_Name", "FullName", "Name"),
+      calledName: pick(r, "Called_Name", "CalledName", "Nickname"),
+      koreanName: pick(r, "Korean_Name", "KoreanName", "Korean"),
+      transport: pick(r, "Transport", "Transportation", "Boarding"),
+      dob: pick(r, "DOB", "Date_of_Birth", "Date of birth", "BOD"),
+    };
+    if (!entry.sid && !entry.fullName && !entry.calledName) continue;
+    const st = saMatchRowToStudent(entry, S.students || []);
+    if (!st) {
+      unmatched.push(entry);
+      continue;
+    }
+    matchedCount++;
+    const patch = {};
+    if (entry.koreanName && entry.koreanName !== String(st.f.KoreanName || "").trim()) {
+      patch.KoreanName = entry.koreanName;
+      koreanCount++;
+    }
+    if (entry.transport && entry.transport !== String(st.f.Transport || "").trim()) {
+      patch.Transport = entry.transport;
+      transportCount++;
+    }
+    if (entry.dob && !String(st.f.DOB || "").trim()) {
+      patch.DOB = entry.dob;
+      dobCount++;
+    }
+    if (Object.keys(patch).length) {
+      updates.push({ student: st, patch });
+    } else {
+      unchangedCount++;
+    }
+  }
+
+  return {
+    fileName: file.name,
+    totalRows: matchedCount + unmatched.length,
+    matchedCount,
+    unchangedCount,
+    koreanCount,
+    transportCount,
+    dobCount,
+    updates,
+    unmatched,
+  };
+}
+
+async function saApplyKoreanTransportImport(preview, main) {
+  if (!saIsDirect()) throw new Error("Only Administration can apply bulk imports.");
+  if (!preview || !preview.updates.length) return { sent: 0, failed: 0 };
+  if ((!SA.hasKoreanCol || !SA.hasTransportCol) && isAdmin()) {
+    await saProvisionExtraColumns(null);
+  }
+  const reqs = preview.updates.map(({ student, patch }) => {
+    const clean = { ...patch };
+    if (!SA.hasKoreanCol) delete clean.KoreanName;
+    if (!SA.hasTransportCol) delete clean.Transport;
+    return {
+      method: "PATCH",
+      url: `${itemsUrl(L.students)}/${student.id}/fields`,
+      body: clean,
+    };
+  }).filter((r) => Object.keys(r.body).length > 0);
+  if (!reqs.length) throw new Error("KoreanName / Transport columns must be added in SharePoint first (click Add columns now).");
+  const res = await batch(reqs);
+  const failed = batchFailures(res);
+  await saRefreshStudents();
+  return { sent: reqs.length - failed.length, failed: failed.length };
 }
 
 async function saLoadRecentChanges() {
@@ -508,13 +877,25 @@ function viewStudentAdmin(main) {
   saEnsureStyles();
   if (SA.masterHighlight === null) SA.masterHighlight = saCurrentTermJoined();
 
+  const direct = saIsDirect();
+  if (!direct && SA.subTab === "promote") SA.subTab = "directory";
+
+  const pendingAll = saPendingRequests();
+  const myPending = saMyRequests().filter((r) => r.status === "pending");
+  const myAll = saMyRequests();
+
   const tabs = [
     ["directory", "Directory & Photos"],
     ["add", "+ Add Bobae"],
     ["master", "Administrator Master List"],
     ["pictures", "Picture List"],
-    ["promote", "Promote Grades"],
   ];
+  if (direct) {
+    tabs.push(["promote", "Promote Grades"]);
+    tabs.push(["approvals", pendingAll.length ? `Pending Approvals (${pendingAll.length})` : "Approvals"]);
+  } else if (myAll.length) {
+    tabs.push(["approvals", myPending.length ? `Pending (${myPending.length})` : "Submissions"]);
+  }
 
   main.innerHTML = `
     <div class="sa-wrap">
@@ -523,7 +904,7 @@ function viewStudentAdmin(main) {
         <div>
           <h1 style="margin:0 0 4px">Bobae Administration</h1>
           <p class="muted" style="margin:0">
-            Manage the live SharePoint roster, student IDs, photos, Administrator Master List, and year-end promotions.
+            Live SharePoint student roster, Student IDs, Administrator Master List, and Picture List.
             <span class="badge info" style="margin-left:6px">${esc(termLabel())}</span>
           </p>
         </div>
@@ -533,6 +914,7 @@ function viewStudentAdmin(main) {
       </div>
 
       <div id="saColNotice" class="no-print"></div>
+      <div id="saReqNotice" class="no-print"></div>
       <div id="flash" class="no-print"></div>
 
       <div class="sa-subtabs no-print" role="tablist">
@@ -543,8 +925,30 @@ function viewStudentAdmin(main) {
     </div>
   `;
 
-  saRenderColBanner(main);
-  if (!SA.colsChecked) saCheckExtraColumns(main);
+  if (direct) {
+    saRenderColBanner(main);
+    if (!SA.colsChecked) saCheckExtraColumns(main);
+  }
+
+  if (direct && pendingAll.length && SA.subTab !== "approvals") {
+    const reqSlot = $("#saReqNotice", main);
+    if (reqSlot) {
+      reqSlot.innerHTML = notice("info", `
+        <div class="row" style="justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <span><b>${pendingAll.length} pending bobae ${pendingAll.length === 1 ? "request" : "requests"}</b> waiting for Administration confirmation.</span>
+          <button type="button" class="btn small primary" id="saJumpApprovals">Review now</button>
+        </div>
+      `);
+      const jb = $("#saJumpApprovals", reqSlot);
+      if (jb) jb.onclick = () => { SA.subTab = "approvals"; viewStudentAdmin(main); };
+    }
+  }
+
+  if (!SA.requestsLoaded) {
+    saLoadRequests().then(() => {
+      if (S.tab === "students" && main.isConnected) viewStudentAdmin(main);
+    });
+  }
 
   $$("[data-sa-tab]", main).forEach((b) => {
     b.onclick = () => {
@@ -558,7 +962,7 @@ function viewStudentAdmin(main) {
     btn.disabled = true;
     btn.textContent = "Refreshing…";
     try {
-      await Promise.all([saRefreshStudents(), loadPhotos()]);
+      await Promise.all([saRefreshStudents(), loadPhotos(), saLoadRequests()]);
       flash("ok", `Loaded ${S.students.length} bobaes and ${Object.keys(S.photos).length} photos from SharePoint.`);
       viewStudentAdmin(main);
     } catch (e) {
@@ -573,7 +977,8 @@ function viewStudentAdmin(main) {
   else if (SA.subTab === "add") saRenderAddForm(body, main);
   else if (SA.subTab === "master") saRenderMasterList(body, main);
   else if (SA.subTab === "pictures") saRenderPictureList(body, main);
-  else if (SA.subTab === "promote") saRenderPromote(body, main);
+  else if (SA.subTab === "promote" && direct) saRenderPromote(body, main);
+  else if (SA.subTab === "approvals") saRenderApprovals(body, main);
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -647,7 +1052,7 @@ function saRenderDirectory(body, rootMain) {
         </select>
         <select id="saTransport">
           <option value="ALL" ${SA.transport === "ALL" ? "selected" : ""}>All transport</option>
-          ${SA_TRANSPORT_PRESETS.map((t) => `<option value="${esc(t)}" ${SA.transport === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
+          ${saTransportOptions().map((t) => `<option value="${esc(t)}" ${SA.transport === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
           <option value="__NONE__" ${SA.transport === "__NONE__" ? "selected" : ""}>Transport not set</option>
         </select>
         <label class="row" style="gap:6px;font-size:13px;cursor:pointer;white-space:nowrap">
@@ -658,10 +1063,12 @@ function saRenderDirectory(body, rootMain) {
         <span class="muted" style="font-size:13px">Showing <b>${filtered.length}</b> of ${all.length} records · To withdraw a departing bobae, click <b>Mark left</b> on their row (keeps Student ID &amp; past reports safe).</span>
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <button type="button" class="btn small" id="saToggleRecent">${SA.showRecent ? "Hide recent changes" : "Recent master changes"}</button>
+          ${saIsDirect() ? `<button type="button" class="btn small" id="saToggleImport">${SA.showImportPanel ? "Hide Korean & Transport import" : "Korean & Transport (.xlsx)"}</button>` : ""}
           <button type="button" class="btn small" id="saExportRoster">Export Excel (.xlsx)</button>
           <button type="button" class="btn small primary" id="saGoAdd">+ Add Bobae</button>
         </div>
       </div>
+      ${saIsDirect() && SA.showImportPanel ? saImportPanelHtml() : ""}
       ${SA.showRecent ? `<div id="saRecentBox" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px"><div class="muted" style="font-size:13px">Loading recent SharePoint changes…</div></div>` : ""}
     </section>
 
@@ -686,6 +1093,7 @@ function saRenderDirectory(body, rootMain) {
               const isWithdrawn = f.Status === "Withdrawn";
               const isEditing = SA.editId === s.id;
               const confirmingLeave = SA.confirmLeaveId === s.id;
+              const pendingForRow = saPendingRequests().find((r) => r.studentItemId === s.id || lc(r.studentId) === lc(f.Title));
               return `
                 <tr class="${isEditing ? "sa-row-active" : ""} ${isWithdrawn ? "sa-row-muted" : ""}">
                   <td>${photo(f.Title, 34)}</td>
@@ -694,7 +1102,7 @@ function saRenderDirectory(body, rootMain) {
                     <div style="font-weight:600">
                       ${esc(f.FullName || "—")}${f.KoreanName ? ` · <span>${esc(f.KoreanName)}</span>` : ""}${f.CalledName && lc(f.CalledName) !== lc(f.FullName) ? ` <span class="muted" style="font-weight:400">(${esc(f.CalledName)})</span>` : ""}
                     </div>
-                    <div class="muted" style="font-size:12px">${esc(f.Email || "No email")}${f.DOB ? ` · DOB ${esc(saFormatDobMmDdYyyy(f.DOB))}` : ""}</div>
+                    <div class="muted" style="font-size:12px">${esc(f.Email || "No email")}${f.DOB ? ` · DOB ${esc(saFormatDobMmDdYyyy(f.DOB))}` : ""}${pendingForRow ? ` · <span style="color:var(--warn)">Pending confirmation</span>` : ""}</div>
                   </td>
                   <td><span class="badge">${esc(f.Grade || "—")}</span></td>
                   <td style="white-space:nowrap;font-size:13px">${f.Transport ? `<span class="badge">${esc(f.Transport)}</span>` : `<span class="muted">—</span>`}</td>
@@ -702,11 +1110,11 @@ function saRenderDirectory(body, rootMain) {
                   <td><span class="badge ${isWithdrawn ? "warn" : "ok"}">${isWithdrawn ? "Withdrawn" : "Active"}</span></td>
                   <td style="text-align:right;white-space:nowrap">
                     <div class="row" style="justify-content:flex-end;gap:6px">
-                      <button type="button" class="btn small" data-sa-edit="${esc(s.id)}">${isEditing ? "Close" : "Edit / Photo"}</button>
+                      <button type="button" class="btn small" data-sa-edit="${esc(s.id)}">${isEditing ? "Close" : (saIsDirect() ? "Edit / Photo" : "Edit")}</button>
                       ${isWithdrawn
                         ? `<button type="button" class="btn small" data-sa-restore="${esc(s.id)}">Restore</button>`
                         : confirmingLeave
-                          ? `<button type="button" class="btn small sa-btn-danger-solid" data-sa-leave-confirm="${esc(s.id)}">Confirm left</button><button type="button" class="btn small" data-sa-leave-cancel="${esc(s.id)}">Cancel</button>`
+                          ? `<button type="button" class="btn small sa-btn-danger-solid" data-sa-leave-confirm="${esc(s.id)}">${saIsDirect() ? "Confirm left" : "Submit left"}</button><button type="button" class="btn small" data-sa-leave-cancel="${esc(s.id)}">Cancel</button>`
                           : `<button type="button" class="btn small sa-btn-danger" data-sa-leave="${esc(s.id)}">Mark left</button>`}
                     </div>
                   </td>
@@ -759,6 +1167,14 @@ function saRenderDirectory(body, rootMain) {
     SA.showRecent = !SA.showRecent;
     saRenderDirectory(body, rootMain);
   };
+  const toggleImp = $("#saToggleImport", body);
+  if (toggleImp) {
+    toggleImp.onclick = () => {
+      SA.showImportPanel = !SA.showImportPanel;
+      saRenderDirectory(body, rootMain);
+    };
+  }
+  if (saIsDirect() && SA.showImportPanel) saBindImportPanelEvents(body, rootMain);
 
   if (SA.showRecent) saMountRecentBox($("#saRecentBox", body));
 
@@ -773,7 +1189,7 @@ function saRenderDirectory(body, rootMain) {
     };
   });
 
-  // Direct inline Mark Left / Restore buttons
+  // Direct or Approval-queued Mark Left / Restore buttons
   $$("[data-sa-leave]", body).forEach((btn) => {
     btn.onclick = () => {
       SA.confirmLeaveId = btn.dataset.saLeave;
@@ -792,14 +1208,22 @@ function saRenderDirectory(body, rootMain) {
       const st = all.find((x) => x.id === id);
       if (!st) return;
       btn.disabled = true;
-      btn.textContent = "Saving…";
+      btn.textContent = saIsDirect() ? "Saving…" : "Submitting…";
       try {
-        await graph("PATCH", `${itemsUrl(L.students)}/${st.id}/fields`, { Status: "Withdrawn" });
-        await saRefreshStudents();
-        SA.confirmLeaveId = null;
-        if (SA.editId === st.id) SA.editId = null;
-        flash("ok", `${st.f.FullName} (${st.f.Title}) marked as Withdrawn. Removed from active lists while preserving history.`);
-        saRenderDirectory(body, rootMain);
+        if (saIsDirect()) {
+          await graph("PATCH", `${itemsUrl(L.students)}/${st.id}/fields`, { Status: "Withdrawn" });
+          await saRefreshStudents();
+          SA.confirmLeaveId = null;
+          if (SA.editId === st.id) SA.editId = null;
+          flash("ok", `${st.f.FullName} (${st.f.Title}) marked as Withdrawn. Removed from active lists while preserving history.`);
+          saRenderDirectory(body, rootMain);
+        } else {
+          await saSubmitRequest({ type: "status", student: st, fields: { Status: "Withdrawn" }, note: "Marked left from Directory" });
+          SA.confirmLeaveId = null;
+          if (SA.editId === st.id) SA.editId = null;
+          flash("ok", `Submitted withdrawal for ${st.f.FullName} (${st.f.Title}) for Administration confirmation.`);
+          viewStudentAdmin(rootMain);
+        }
       } catch (err) {
         flash("error", err.message || "Could not update status.");
         SA.confirmLeaveId = null;
@@ -813,12 +1237,18 @@ function saRenderDirectory(body, rootMain) {
       const st = all.find((x) => x.id === id);
       if (!st) return;
       btn.disabled = true;
-      btn.textContent = "Restoring…";
+      btn.textContent = saIsDirect() ? "Restoring…" : "Submitting…";
       try {
-        await graph("PATCH", `${itemsUrl(L.students)}/${st.id}/fields`, { Status: "Active" });
-        await saRefreshStudents();
-        flash("ok", `${st.f.FullName} (${st.f.Title}) restored to Active.`);
-        saRenderDirectory(body, rootMain);
+        if (saIsDirect()) {
+          await graph("PATCH", `${itemsUrl(L.students)}/${st.id}/fields`, { Status: "Active" });
+          await saRefreshStudents();
+          flash("ok", `${st.f.FullName} (${st.f.Title}) restored to Active.`);
+          saRenderDirectory(body, rootMain);
+        } else {
+          await saSubmitRequest({ type: "status", student: st, fields: { Status: "Active" }, note: "Restore to Active" });
+          flash("ok", `Submitted restore request for ${st.f.FullName} (${st.f.Title}) for Administration confirmation.`);
+          viewStudentAdmin(rootMain);
+        }
       } catch (err) {
         flash("error", err.message || "Could not restore bobae.");
         saRenderDirectory(body, rootMain);
@@ -829,11 +1259,352 @@ function saRenderDirectory(body, rootMain) {
   if (editing) saBindEditorEvents(editing, body, rootMain);
 }
 
+const SA_FALL2026_KT = [
+  ["G1","Isaac","Seungwoo Jang","장승우","12/10/2020","Personal Trans",""],
+  ["G1","Luke","Lujia Gong","공루가","06/25/2020","Personal Trans",""],
+  ["G1","Trevor","Trevor Joshua","","02/07/2021","Personal Trans",""],
+  ["G1","Aria","Yuna Jung","정유나","11/12/2020","Personal Trans",""],
+  ["G1","Vivian","Seoyeon Lee","이서연","09/10/2020","Personal Trans",""],
+  ["G2","Alex","Hyunho Choi","최현호","08/11/2019","BUS 2",""],
+  ["G2","Ethan","Eden An","안이든","02/20/2019","BUS 1",""],
+  ["G2","Ezekiel","Ezekiel Birkenstock","","02/25/2019","Personal Trans",""],
+  ["G2","Ezra","Ezra Patole","","08/09/2019","Personal Trans",""],
+  ["G2","Freddie","Hyukjin Yun","윤혁진","12/19/2019","BUS 1",""],
+  ["G2","Kelvin","Chaehwan Kim","김채환","08/22/2019","Personal Trans",""],
+  ["G2","Leo","Jiseong Kim","김지성","04/03/2019","BUS 1",""],
+  ["G2","Liam","Jihoo Kim","김지후","04/03/2019","BUS 1",""],
+  ["G2","Lucas","Seungho Baek","백승호","02/07/2019","BUS 2",""],
+  ["G2","Roi","Roi Mun","문로이","12/30/2019","Personal Trans",""],
+  ["G2","Hannah","Hyeeun Jeong","정혜은","08/14/2019","BUS 1",""],
+  ["G2","Isabelle","Sarang Yang","양사랑","09/18/2019","Dorm",""],
+  ["G2","Jenny","Chaehui Kim","김채희","08/22/2019","Personal Trans",""],
+  ["G2","Lucy","Rahee Kim","김라희","01/30/2020","BUS 2",""],
+  ["G2","Yena","Yena Shin","신예나","03/19/2019","Personal Trans",""],
+  ["G3","Andre","Deure Ahn","안드레","07/05/2018","BUS 1",""],
+  ["G3","Brian","Yunho Kim","김윤호","12/25/2018","BUS 2",""],
+  ["G3","Daniel","Mideum Yang","양믿음","06/25/2018","Dorm",""],
+  ["G3","James","Minwoo Seo","서민우","05/26/2018","Personal Trans",""],
+  ["G3","Jihu","Jihu Kim","김지후","04/21/2018","Personal Trans",""],
+  ["G3","Lucas","Taeu Lee","이태우","07/12/2018","BUS 1",""],
+  ["G3","Sean","Jiheon Yoon","윤지헌","10/01/2018","BUS 1",""],
+  ["G3","Ava","Zhiyu Xuan","현지우","08/28/2018","BUS 2",""],
+  ["G3","Chloe","Ahjin Cho","조아진","08/19/2017","",""],
+  ["G3","Elin","Hayeon Jeon","전하연","07/11/2018","Personal Trans",""],
+  ["G3","Miso","Miso Kim","김미소","02/11/2018","BUS 2","G2"],
+  ["G3","Seobin","Seobin Yun","윤서빈","12/07/2017","BUS 2",""],
+  ["G4","Anson","Taeho Kim","김태호","12/15/2016","Personal Trans",""],
+  ["G4","Faith","Youxin Feng","","05/03/2017","Personal Trans",""],
+  ["G4","Isaac","Songhyun Cho","조송현","06/08/2016","BUS 2",""],
+  ["G4","Jakob","Jakob Elias Kaiser","","08/05/2016","BUS 1",""],
+  ["G4","Robin","Junhyun Park","박준현","04/08/2017","Personal Trans",""],
+  ["G4","Takio","Takio Sankara Joseph Jerome","","09/18/2017","Personal Trans",""],
+  ["G4","William","William Liu","","07/13/2017","BUS 1",""],
+  ["G4","Amelia","Sion Kim","김시온","02/07/2015","BUS 2","G5"],
+  ["G4","Grace","Yeseul An","안이설","04/01/2016","BUS 1",""],
+  ["G4","Jiye","Jiye Kang","강지예","02/17/2017","BUS 2",""],
+  ["G4","Lina","Seyoung Park","박세영","05/10/2017","Personal Trans",""],
+  ["G5","Aaron","Sehyeok Park","박세혁","09/12/2015","Personal Trans",""],
+  ["G5","Caleb","Doyul Kim","김도율","07/22/2016","Personal Trans",""],
+  ["G5","Daniel","Jiyul Kim","김지율","02/26/2016","Personal Trans",""],
+  ["G5","Jason","Jiwan Yoon","윤지완","03/11/2015","BUS 1",""],
+  ["G5","Jun","Junwoo Ha","하준우","07/15/2016","BUS 1",""],
+  ["G5","Leo","Gangmin Heo","허강민","10/17/2016","BUS 2",""],
+  ["G5","Louis","Huijun Gu","구희준","03/22/2016","BUS 1",""],
+  ["G5","Lucas","Eunho Kim","김은호","05/01/2016","BUS 2",""],
+  ["G5","Min","Haemin Jung","정해민","03/06/2016","Personal Trans",""],
+  ["G5","Noel","Rael Kim","김라엘","03/04/2016","BUS 2",""],
+  ["G5","Alice","Yeri Im","임예리","04/15/2015","BUS 2",""],
+  ["G5","Celina","Jiwoo Han","한지우","03/22/2016","Personal Trans",""],
+  ["G5","Chloe","Minseo Seo","서민서","01/07/2016","Personal Trans",""],
+  ["G5","Lia","Youmi Chung","정유미","09/22/2015","Personal Trans",""],
+  ["G5","Olivia","Olivia Suzi-Kay Parker","","08/04/2016","Personal Trans",""],
+  ["G5","Rosa","Kyuli Kim","김규리","11/30/2016","Personal Trans",""],
+  ["G5","Ruha","Ruha Mun","문루하","07/22/2016","Personal Trans",""],
+  ["G5","Sooin","Sooin Kim","김수인","08/10/2015","BUS 1",""],
+  ["G5","Yuna","Yuna Ahn","안유나","05/14/2015","BUS 2",""],
+  ["G6","Eden","Eunseong Choi","최은성","08/06/2015","",""],
+  ["G6","Joshua","Williams Joshua Reacher","","10/23/2015","",""],
+  ["G6","Liwu","Liwu Kwon","권리우","04/29/2015","",""],
+  ["G6","Luya","Luya Gong","공루아","06/25/2014","",""],
+  ["G6","Noah","Doyun Lim","임도윤","10/20/2015","",""],
+  ["G6","Noel","Noel Jang","장노엘","01/06/2014","",""],
+  ["G6","Roy","Jiyu Hwang","황지유","11/28/2015","",""],
+  ["G6","Priscilla","Patole Priscilla Jayesh","","10/07/2015","",""],
+  ["G6","Romy","Yehee Seo","서예희","10/25/2014","",""],
+  ["G6","Sarah","Suhwon Cho","조서원","07/15/2014","",""],
+  ["G6","Veby-Anne","Veby-Anne Stark Nonog","","08/24/2015","",""],
+  ["G7","Kevin","Jibeen Kang","강지빈","12/10/2013","",""],
+  ["G7","Leo","Yujun Lee","이유준","07/24/2014","",""],
+  ["G7","Noah","Raon Kim","김라온","10/20/2013","",""],
+  ["G7","Ryan","Mingeon Kim","김민건","10/17/2014","",""],
+  ["G7","Amber","Minseon Kim","김민선","01/10/2013","Dorm",""],
+  ["G7","Elena","Hyunjeong Lim","임현정","05/27/2014","",""],
+  ["G7","Emma","Emma Carussi","","10/18/2014","",""],
+  ["G7","Esther","Esther Yoon","윤에스더","11/20/2013","Dorm",""],
+  ["G7","Joy","Jimin Park","박지민","10/19/2014","",""],
+  ["G8","Breck","Seungyun Lee","이승윤","08/19/2013","",""],
+  ["G8","Chris","Jeongyeon Lee","이정연","07/04/2012","Dorm",""],
+  ["G8","Dennis","Yeonseok Kim","김연석","11/06/2012","Dorm",""],
+  ["G8","Emmanuel","Emmanuel Ridolfi Duarte","","10/17/2012","",""],
+  ["G8","Jeremy","Hyunwoo Jeon","전현우","11/28/2012","",""],
+  ["G8","Joseph","Junwoo Park","박준우","08/01/2011","",""],
+  ["G8","Jun","Junghyun Kim","김정현","03/31/2012","",""],
+  ["G8","Junu","Junu Kim","김준우","06/28/2012","",""],
+  ["G8","Owain","Owain Rhys Parker","","12/16/2012","",""],
+  ["G8","Ryan","Yechan Im","임예찬","09/02/2012","",""],
+  ["G8","Timothy","Xuanya Gong","공선아","11/21/2012","",""],
+  ["G8","Yeajun","Yeajun Kim","김예준","02/03/2013","",""],
+  ["G8","Annie","Youai Feng","","11/27/2013","",""],
+  ["G8","Coleta","Yeseo Han","한예서","03/25/2013","",""],
+  ["G8","Jane","Jaein Kim","김재인","12/27/2013","",""],
+  ["G8","Mary","Jiso Park","박지소","03/02/2013","",""],
+  ["G8","Mila","Mila Pauline Kaiser","","06/01/2013","",""],
+  ["G8","Poco","Hyolin Choi","최효린","04/15/2012","",""],
+  ["G8","Sia","Siah Kim","김시아","07/01/2013","Dorm",""],
+  ["G8","Silvia","Eunbi Choi","최은비","03/22/2012","",""],
+  ["G9-1","Aiden","Haseung Kim","김하승","07/05/2011","Dorm",""],
+  ["G9-1","Ben","Gyuwon Ko","고규원","03/03/2012","",""],
+  ["G9-1","Daniel","Jaehyeok Lee","이재혁","01/17/2011","Dorm",""],
+  ["G9-1","David","Jiyul Park","박지율","11/21/2010","Dorm","G10"],
+  ["G9-1","Enzo","Enzo Herve Carussi","","06/11/2012","",""],
+  ["G9-1","Ethan","Myeonghyun Cho","조명현","08/24/2011","",""],
+  ["G9-1","Hansol","Hansol Kim","김한솔","10/26/2010","Dorm","G10"],
+  ["G9-1","Jihu","Jihu Kim","김지후","11/14/2011","",""],
+  ["G9-1","Josiah","Patole Josiah Jayesh","","11/20/2012","",""],
+  ["G9-1","Kai","Sehyun Park","박세현","11/07/2011","",""],
+  ["G9-1","Leo","Riho Song","송리호","12/24/2011","",""],
+  ["G9-1","Lucas","Yejun Lee","이예준","02/01/2011","",""],
+  ["G9-1","Minwoo","Minwoo Park","박민우","04/08/2011","Dorm",""],
+  ["G9-1","Noah","Nuoya Gong","공노아","05/06/2011","",""],
+  ["G9-1","Oscar","Beomgeun Kim","김범근","06/16/2012","",""],
+  ["G9-1","Alice","Hyoju Park","박효주","02/17/2011","Dorm",""],
+  ["G9-1","Evelyn","Munyoung Kang","강문영","09/15/2011","",""],
+  ["G9-1","Jean","Jinkyo Yang","양진교","11/12/2011","",""],
+  ["G9-1","Lily","Riwoo Lee","이리우","02/11/2013","",""],
+  ["G9-1","Vicky","Yewon Zhang","장예원","02/04/2012","",""],
+  ["G9-1","Mike","Seunghoo Yun","윤승후","06/23/2010","Dorm","G10"],
+  ["G9-1","Marcus","Jihu Park","박지후","08/29/2009","Dorm","G10"],
+  ["G9-2","Aiden","Jihun Kim","김지훈","06/03/2010","Dorm","G10"],
+  ["G9-2","Alex","Hanbeom Ji","지한범","10/05/2009","Dorm","G10"],
+  ["G9-2","Edward","Jaemin Park","박재민","08/05/2010","Dorm","G10"],
+  ["G9-2","Eric","Dohyeon Nam","남도현","10/29/2009","Dorm","G10"],
+  ["G9-2","Jake","Sihyun Sung","성시현","10/04/2010","Dorm","G10"],
+  ["G9-2","Jun","Jun Kim","김준","11/17/2010","Dorm","G10"],
+  ["G9-2","Sean","Shinwoo Choi","최신우","05/04/2009","Dorm","G10"],
+  ["G9-2","Theo","Hwansin Jang","장환신","12/25/2010","Dorm","G10"],
+  ["G9-2","Zayden","Seunghu Ko","고승후","06/27/2010","Dorm","G10"],
+  ["G9-2","Elena","Yeyun So","소예윤","11/03/2010","Dorm","G10"],
+  ["G9-2","Claire","Yeji Jeong","정예지","04/01/2010","Dorm","G10"],
+  ["G10","Jude","Seonu Woo","우선우","09/25/2010","Dorm",""],
+  ["G10","Liam","Minjae Kim","김민재","12/22/2010","Dorm",""],
+  ["G10","Nathan","Woonseok Yang","양운석","10/29/2010","",""],
+  ["G10","Noah","Wonyoung Yun","윤원영","05/20/2011","",""],
+  ["G10","Robin","Geonwoo Heo","허건우","03/08/2011","",""],
+  ["G10","Roy","Junki Li","이준기","12/15/2010","",""],
+  ["G10","Ryan","Junseo Kim","김준서","02/28/2009","","G11"],
+  ["G10","Blair","Hyowon Choi","최효원","08/01/2008","","G11"],
+  ["G10","Cherry","Cheamin Song","송채민","08/11/2009","Dorm","G11"],
+  ["G10","Diane","Yugyeong Jung","정유경","10/24/2010","",""],
+  ["G10","Gemma","Zhiyuan Lee","이지원","03/22/2011","Dorm",""],
+  ["G10","Lexi","Yebin Nam","남예빈","04/30/2010","",""],
+  ["G10","Stefy","Stefania Petrariu","","01/21/2011","",""],
+  ["G11","Albert","Jangyoung Yun","윤장영","11/04/2009","Dorm",""],
+  ["G11","Asher","Eunwoo Yu","유은우","12/08/2009","",""],
+  ["G11","Hanul","Hanul Yoon","윤한울","01/01/2010","",""],
+  ["G11","James","Sangsu An","안상수","02/05/2009","",""],
+  ["G11","Jason","Siyul Park","박시율","07/27/2009","",""],
+  ["G11","Jiwon","Jiwon Zhang","장지원","05/01/2010","",""],
+  ["G11","Nick","Dogeun Kim","김도근","11/06/2009","",""],
+  ["G11","Smith","Myeonghwi Lee","이명휘","05/26/2010","",""],
+  ["G11","Isis","Isis Ifea Philippa Joseph Jerome","","02/12/2011","",""],
+  ["G11","Lioba","Jiyou Han","한지유","09/19/2009","",""],
+  ["G11","Lisa","Sihyeon Oh","오시현","01/27/2009","",""],
+  ["G11","Luna","Doyeon Lee","이도연","10/16/2009","",""],
+  ["G11","Mia","Mia Stahuliak","","04/10/2010","",""],
+  ["G11","Muriel","Minju Park","박민주","07/18/2009","Dorm",""],
+  ["G11","Nancy","Hee Im","임희","10/10/2009","",""],
+  ["G11","Olivia","Gaeun Kim","김가은","02/03/2010","Dorm",""],
+  ["G11","Stella","Haram Jeon","전하람","12/30/2009","",""],
+  ["G12","Ben","Sangbeen Lee","이상빈","06/17/2008","",""],
+  ["G12","Jake","Eunchan Hwang","황은찬","07/31/2008","",""],
+  ["G12","Jaden","Minhyeok Kwon","권민혁","05/05/2008","Dorm",""],
+  ["G12","JK","Jekyung Lee","이제경","12/16/2008","",""],
+  ["G12","Jonathan","Yoonseo Baik","백윤서","09/10/2008","Dorm",""],
+  ["G12","Justin","Junsung Jeong","정준성","05/01/2008","Dorm",""],
+  ["G12","Mount","Seojun Lee","이서준","12/11/2009","",""],
+  ["G12","Ted","Mincheol Shin","신민철","11/06/2009","",""],
+  ["G12","Amy","Gayeong Kim","김가영","04/28/2008","",""],
+  ["G12","Bella","Daeum Kim","김다은","02/25/2009","",""],
+  ["G12","Jenna","Dawon Lee","이다원","10/26/2008","",""],
+  ["G12","Lily","Chanju Kim","김찬주","05/15/2009","",""],
+  ["G12","Lola","Rahui Kim","김라희","01/20/2009","",""],
+  ["G12","Olivia","Yinuo Wu","","03/19/2009","",""],
+  ["G12","Siena","Soyeong Chu","추소영","04/23/2009","Dorm",""],
+  ["ZSA","Doyun","Doyun Lee","이도윤","08/13/2012","Dorm","Baseball · G8"],
+  ["ZSA","Kai","Dohwan Kim","김도환","11/03/2010","Dorm","Baseball · G10"],
+  ["ZSA","Logan","Junyoung Jeon","전준영","01/09/2012","Dorm","Baseball · G8"],
+  ["ZSA","Varek","Jinjae Park","박진재","11/07/2012","Dorm","Baseball · G8"],
+  ["ZSA","Milo","Minjun Ka","가민준","07/23/2012","Dorm","Baseball · G8"],
+  ["ZSA","Ian","Chanwoo Lee","이찬우","10/14/2011","Dorm","Volleyball · G9"],
+  ["ZSA","Leo","Donghyeon Ki","기동현","07/15/2009","Dorm","Volleyball · G10"],
+  ["ZSA","Sam","Jisang Eom","엄지상","02/11/2011","Dorm","Volleyball · G9"],
+  ["ZSA","Sirius","Sihyun Youn","윤시현","09/30/2009","Dorm","Volleyball · G10"],
+  ["ZSA","Subin","Subin Ha","하수빈","01/31/2012","Dorm","Volleyball · G8"],
+  ["ZSA","Yohan","Yohan Choi","최요한","12/22/2011","Dorm","Volleyball · G9"],
+  ["ZSA","Hazel","Hyein Lee","이혜인","01/09/2011","Dorm","Volleyball · G9"],
+  ["ZSA","Sophia","Soyul Park","박소율","03/08/2011","Dorm","Volleyball · G9"],
+  ["ZSA","Serena","Soyoon Kim","김소윤","03/21/2011","Dorm","Volleyball · G9"],
+];
+
+async function saDownloadKoreanTransportWorkbook() {
+  try {
+    await loadXlsx();
+    const data = SA_FALL2026_KT.map(([Grade, Called_Name, Full_Name, Korean_Name, DOB, Transport, Notes]) => {
+      const matched = saMatchRowToStudent({ grade: Grade, fullName: Full_Name, calledName: Called_Name, dob: DOB }, S.students || []);
+      return {
+        Student_ID: matched ? (matched.f.Title || "") : "",
+        Grade,
+        Full_Name: matched ? (matched.f.FullName || Full_Name) : Full_Name,
+        Called_Name,
+        Korean_Name,
+        Transport,
+        DOB,
+        Notes,
+      };
+    });
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(data);
+    ws["!cols"] = [{ wch: 13 }, { wch: 8 }, { wch: 30 }, { wch: 14 }, { wch: 12 }, { wch: 16 }, { wch: 13 }, { wch: 18 }];
+    XLSX.utils.book_append_sheet(wb, ws, "Korean_Transport");
+    XLSX.writeFile(wb, "WZFS_Korean_Transport_Fall2026.xlsx", { compression: true });
+    flash("ok", "Downloaded WZFS_Korean_Transport_Fall2026.xlsx (194 bobaes, matched with live Student IDs).");
+  } catch (err) {
+    flash("error", err.message || "Could not generate Excel file.");
+  }
+}
+
+function saPreviewBuiltInFall2026() {
+  const updates = [];
+  const unmatched = [];
+  let matchedCount = 0, unchangedCount = 0, koreanCount = 0, transportCount = 0, dobCount = 0;
+  for (const [grade, calledName, fullName, koreanName, dob, transport] of SA_FALL2026_KT) {
+    const entry = { sid: "", grade, fullName, calledName, koreanName, transport, dob };
+    const st = saMatchRowToStudent(entry, S.students || []);
+    if (!st) { unmatched.push(entry); continue; }
+    matchedCount++;
+    const patch = {};
+    if (koreanName && koreanName !== String(st.f.KoreanName || "").trim()) { patch.KoreanName = koreanName; koreanCount++; }
+    if (transport && transport !== String(st.f.Transport || "").trim()) { patch.Transport = transport; transportCount++; }
+    if (dob && !String(st.f.DOB || "").trim()) { patch.DOB = dob; dobCount++; }
+    if (Object.keys(patch).length) updates.push({ student: st, patch });
+    else unchangedCount++;
+  }
+  return {
+    fileName: "Fall 2026 PDF Master + Picture List (194 bobaes)",
+    totalRows: SA_FALL2026_KT.length,
+    matchedCount,
+    unchangedCount,
+    koreanCount,
+    transportCount,
+    dobCount,
+    updates,
+    unmatched,
+  };
+}
+
+function saImportPanelHtml() {
+  const p = SA.importPreview;
+  return `
+    <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:12px">
+      <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div>
+          <div style="font-weight:600;font-size:13.5px">Korean Names &amp; Transport (.xlsx)</div>
+          <div class="muted" style="font-size:12.5px">Download the prepared Fall 2026 Excel (with live Student IDs), load it directly to preview, or upload an edited Excel to update SharePoint.</div>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn small" id="saDownloadKtBtn">Download Fall 2026 Excel (.xlsx)</button>
+          <button type="button" class="btn small" id="saLoadBuiltInKtBtn">Preview Fall 2026 list</button>
+          <label class="btn small primary" style="cursor:pointer">
+            <span>Upload Excel to preview…</span>
+            <input type="file" id="saImportKtFile" accept=".xlsx,.xls" hidden>
+          </label>
+        </div>
+      </div>
+      ${p ? `
+        <div style="margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface-2)">
+          <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+            <div style="font-size:13px">
+              <b>${esc(p.fileName)}</b>: ${p.totalRows} rows read · <b>${p.matchedCount} matched</b> ·
+              <b>${p.updates.length} to update</b> (${p.koreanCount} Korean names, ${p.transportCount} Transport${p.dobCount ? `, ${p.dobCount} DOBs` : ""}) · ${p.unchangedCount} already up to date
+              ${p.unmatched.length ? ` · <span style="color:var(--warn)"><b>${p.unmatched.length} unmatched</b></span>` : ""}
+            </div>
+            <div class="row" style="gap:8px">
+              <button type="button" class="btn small" id="saClearKtPreview">Clear</button>
+              <button type="button" class="btn small primary" id="saApplyKtBtn" ${p.updates.length ? "" : "disabled"}>Apply ${p.updates.length} update${p.updates.length === 1 ? "" : "s"} to SharePoint</button>
+            </div>
+          </div>
+          ${p.unmatched.length ? `
+            <details style="margin-top:8px;font-size:12.5px">
+              <summary style="cursor:pointer;color:var(--warn)">Show ${p.unmatched.length} unmatched row${p.unmatched.length === 1 ? "" : "s"}</summary>
+              <div class="muted" style="margin-top:4px">${p.unmatched.map((u) => `${esc(u.grade || "?")} · ${esc(u.fullName || u.calledName || u.sid)}`).join(" · ")}</div>
+            </details>
+          ` : ""}
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function saBindImportPanelEvents(body, rootMain) {
+  const dl = $("#saDownloadKtBtn", body);
+  if (dl) dl.onclick = () => saDownloadKoreanTransportWorkbook();
+  const bi = $("#saLoadBuiltInKtBtn", body);
+  if (bi) {
+    bi.onclick = () => {
+      SA.importPreview = saPreviewBuiltInFall2026();
+      saRenderDirectory(body, rootMain);
+    };
+  }
+  const fi = $("#saImportKtFile", body);
+  if (fi) {
+    fi.onchange = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        SA.importPreview = await saPreviewKoreanTransportFile(file);
+        saRenderDirectory(body, rootMain);
+      } catch (err) {
+        flash("error", err.message || "Could not read Excel file.");
+      }
+    };
+  }
+  const clr = $("#saClearKtPreview", body);
+  if (clr) clr.onclick = () => { SA.importPreview = null; saRenderDirectory(body, rootMain); };
+  const apply = $("#saApplyKtBtn", body);
+  if (apply) {
+    apply.onclick = async () => {
+      apply.disabled = true;
+      apply.textContent = "Updating SharePoint…";
+      try {
+        const res = await saApplyKoreanTransportImport(SA.importPreview, rootMain);
+        SA.importPreview = null;
+        flash(res.failed ? "warn" : "ok", `Updated ${res.sent} bobae records in SharePoint${res.failed ? ` (${res.failed} failed)` : ""}. Master List & Picture List are now up to date.`);
+        viewStudentAdmin(rootMain);
+      } catch (err) {
+        flash("error", err.message || "Import failed.");
+        apply.disabled = false;
+        apply.textContent = "Apply updates to SharePoint";
+      }
+    };
+  }
+}
+
 function saEditorCardHtml(item) {
   const f = item.f;
   const isWithdrawn = f.Status === "Withdrawn";
   const photoUrl = S.photos[f.Title];
   const grades = P().grades || [];
+  const direct = saIsDirect();
   return `
     <section class="card sa-editor no-print" style="margin-bottom:16px">
       <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:14px;gap:12px">
@@ -853,14 +1624,20 @@ function saEditorCardHtml(item) {
               ? `<img src="${esc(photoUrl)}" alt="${esc(f.FullName || "")}">`
               : `<div class="sa-photo-empty">${esc((f.CalledName || f.FullName || "?").slice(0, 1))}</div>`}
           </div>
-          <label class="btn small primary" style="width:100%;text-align:center;cursor:pointer;margin-top:10px">
-            <span id="saPhotoUploadLbl">${photoUrl ? "Replace photo" : "Upload photo"}</span>
-            <input type="file" id="saSinglePhoto" accept="image/jpeg,image/png,image/webp" hidden>
-          </label>
-          <p class="muted" style="font-size:11.5px;margin:6px 0 0;line-height:1.4;text-align:center">
-            Auto-saved as <code>${esc(f.Title)}.jpg</code> in SharePoint Student Photos.
-          </p>
-          <div id="saPhotoMsg" style="font-size:12px;margin-top:6px;text-align:center"></div>
+          ${direct ? `
+            <label class="btn small primary" style="width:100%;text-align:center;cursor:pointer;margin-top:10px">
+              <span id="saPhotoUploadLbl">${photoUrl ? "Replace photo" : "Upload photo"}</span>
+              <input type="file" id="saSinglePhoto" accept="image/jpeg,image/png,image/webp" hidden>
+            </label>
+            <p class="muted" style="font-size:11.5px;margin:6px 0 0;line-height:1.4;text-align:center">
+              Auto-saved as <code>${esc(f.Title)}.jpg</code> in SharePoint Student Photos.
+            </p>
+            <div id="saPhotoMsg" style="font-size:12px;margin-top:6px;text-align:center"></div>
+          ` : `
+            <p class="muted" style="font-size:11.5px;margin:8px 0 0;line-height:1.4;text-align:center">
+              Student photo is managed by Administration.
+            </p>
+          `}
         </div>
 
         <form id="saEditForm" class="sa-form-grid">
@@ -925,10 +1702,17 @@ function saEditorCardHtml(item) {
             <input name="Joined" value="${esc(f.Joined || "")}" placeholder="e.g. Fall 2026">
           </label>
 
+          ${!direct ? `
+            <label class="sa-field" style="grid-column:1 / -1">
+              <span>Note for Administration (optional)</span>
+              <input name="RequestNote" placeholder="e.g. Moved to Dorm, or left school on Dec 15">
+            </label>
+          ` : ""}
+
           <div class="sa-form-actions">
-            <button type="submit" class="btn primary" id="saSaveEditBtn">Save changes</button>
-            <button type="button" class="btn ${isWithdrawn ? "" : "sa-btn-danger"}" id="saToggleStatusBtn">${isWithdrawn ? "Restore to Active" : "Mark left (Withdrawn)"}</button>
-            <span class="muted" style="font-size:12px">Records are never deleted so past report cards and transcripts remain intact.</span>
+            <button type="submit" class="btn primary" id="saSaveEditBtn">${direct ? "Save changes" : "Submit changes"}</button>
+            <button type="button" class="btn ${isWithdrawn ? "" : "sa-btn-danger"}" id="saToggleStatusBtn">${isWithdrawn ? (direct ? "Restore to Active" : "Submit restore") : (direct ? "Mark left (Withdrawn)" : "Submit withdrawal")}</button>
+            <span class="muted" style="font-size:12px">${direct ? "Records are never deleted so past report cards and transcripts remain intact." : "Queued for Administration confirmation before updating the master roster."}</span>
           </div>
         </form>
       </div>
@@ -961,34 +1745,36 @@ function saBindEditorEvents(item, body, rootMain) {
     };
   }
 
-  // Instant single photo upload
+  // Instant single photo upload (direct Admin/Report Team only)
   const fileInput = $("#saSinglePhoto", body);
-  fileInput.onchange = async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    const lbl = $("#saPhotoUploadLbl", body);
-    const msg = $("#saPhotoMsg", body);
-    lbl.textContent = "Uploading…";
-    msg.innerHTML = `<span class="muted">Optimizing & uploading to SharePoint…</span>`;
-    try {
-      const savedName = await saUploadSinglePhoto(item.f.Title, file);
-      msg.innerHTML = `<span style="color:var(--ok)">Saved ${esc(savedName)}</span>`;
-      lbl.textContent = "Replace photo";
-      const box = $("#saEditPhotoPreview", body);
-      if (box && S.photos[item.f.Title]) box.innerHTML = `<img src="${esc(S.photos[item.f.Title])}" alt="">`;
-      flash("ok", `Photo uploaded for ${item.f.FullName} (${savedName}).`);
-      // Refresh table thumbnail too
-      setTimeout(() => saRenderDirectory(body, rootMain), 400);
-    } catch (err) {
-      lbl.textContent = "Upload photo";
-      msg.innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`;
-    }
-  };
+  if (fileInput) {
+    fileInput.onchange = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const lbl = $("#saPhotoUploadLbl", body);
+      const msg = $("#saPhotoMsg", body);
+      lbl.textContent = "Uploading…";
+      msg.innerHTML = `<span class="muted">Optimizing & uploading to SharePoint…</span>`;
+      try {
+        const savedName = await saUploadSinglePhoto(item.f.Title, file);
+        msg.innerHTML = `<span style="color:var(--ok)">Saved ${esc(savedName)}</span>`;
+        lbl.textContent = "Replace photo";
+        const box = $("#saEditPhotoPreview", body);
+        if (box && S.photos[item.f.Title]) box.innerHTML = `<img src="${esc(S.photos[item.f.Title])}" alt="">`;
+        flash("ok", `Photo uploaded for ${item.f.FullName} (${savedName}).`);
+        setTimeout(() => saRenderDirectory(body, rootMain), 400);
+      } catch (err) {
+        lbl.textContent = "Upload photo";
+        msg.innerHTML = `<span style="color:var(--danger)">${esc(err.message)}</span>`;
+      }
+    };
+  }
 
-  // Save profile edits
+  // Save profile edits (direct) or submit for Administration confirmation
   const form = $("#saEditForm", body);
   form.onsubmit = async (e) => {
     e.preventDefault();
+    const direct = saIsDirect();
     const btn = $("#saSaveEditBtn", body);
     const fd = new FormData(form);
     const newId = String(fd.get("Title") || "").trim().toUpperCase();
@@ -1015,36 +1801,54 @@ function saBindEditorEvents(item, body, rootMain) {
       Email: lc(String(fd.get("Email") || "").trim()),
       Joined: String(fd.get("Joined") || "").trim(),
       Status: fd.get("Status") === "Withdrawn" ? "Withdrawn" : "Active",
-      ...(SA.hasKoreanCol ? { KoreanName: String(fd.get("KoreanName") || "").trim() } : {}),
-      ...(SA.hasTransportCol ? { Transport: String(fd.get("Transport") || "").trim() } : {}),
+      ...((!direct || SA.hasKoreanCol) ? { KoreanName: String(fd.get("KoreanName") || "").trim() } : {}),
+      ...((!direct || SA.hasTransportCol) ? { Transport: String(fd.get("Transport") || "").trim() } : {}),
     };
 
     btn.disabled = true;
-    btn.textContent = "Saving…";
+    btn.textContent = direct ? "Saving…" : "Submitting…";
     try {
-      await graph("PATCH", `${itemsUrl(L.students)}/${item.id}/fields`, fields);
-      await saRefreshStudents();
-      SA.unlockId = false;
-      flash("ok", `Saved changes for ${fields.FullName} (${fields.Title}).`);
-      saRenderDirectory(body, rootMain);
+      if (direct) {
+        await graph("PATCH", `${itemsUrl(L.students)}/${item.id}/fields`, fields);
+        await saRefreshStudents();
+        SA.unlockId = false;
+        flash("ok", `Saved changes for ${fields.FullName} (${fields.Title}).`);
+        saRenderDirectory(body, rootMain);
+      } else {
+        const note = String(fd.get("RequestNote") || "").trim();
+        await saSubmitRequest({ type: "edit", student: item, fields, note });
+        SA.editId = null;
+        flash("ok", `Submitted updates for ${fields.FullName} (${fields.Title}) for Administration confirmation.`);
+        viewStudentAdmin(rootMain);
+      }
     } catch (err) {
       flash("error", err.message || "Could not save changes.");
       btn.disabled = false;
-      btn.textContent = "Save changes";
+      btn.textContent = direct ? "Save changes" : "Submit changes";
     }
   };
 
   // Quick Withdraw / Restore toggle
   $("#saToggleStatusBtn", body).onclick = async () => {
+    const direct = saIsDirect();
     const nextStatus = item.f.Status === "Withdrawn" ? "Active" : "Withdrawn";
     const btn = $("#saToggleStatusBtn", body);
     btn.disabled = true;
-    btn.textContent = "Updating…";
+    btn.textContent = direct ? "Updating…" : "Submitting…";
     try {
-      await graph("PATCH", `${itemsUrl(L.students)}/${item.id}/fields`, { Status: nextStatus });
-      await saRefreshStudents();
-      flash("ok", `${item.f.FullName} is now ${nextStatus}.`);
-      saRenderDirectory(body, rootMain);
+      if (direct) {
+        await graph("PATCH", `${itemsUrl(L.students)}/${item.id}/fields`, { Status: nextStatus });
+        await saRefreshStudents();
+        flash("ok", `${item.f.FullName} is now ${nextStatus}.`);
+        saRenderDirectory(body, rootMain);
+      } else {
+        const noteEl = form.querySelector('[name="RequestNote"]');
+        const note = noteEl ? noteEl.value.trim() : "";
+        await saSubmitRequest({ type: "status", student: item, fields: { Status: nextStatus }, note });
+        SA.editId = null;
+        flash("ok", `Submitted ${nextStatus === "Withdrawn" ? "withdrawal" : "restore"} for ${item.f.FullName} for Administration confirmation.`);
+        viewStudentAdmin(rootMain);
+      }
     } catch (err) {
       flash("error", err.message || "Could not update status.");
       btn.disabled = false;
@@ -1114,9 +1918,104 @@ async function saExportDirectoryExcel(rows) {
 }
 
 // ════════════════════════════════════════════════════════════════
-// 2. ADD NEW BOBAE + AUTO WZFS ID GENERATOR
+// 2. ADD NEW BOBAE + AUTO WZFS ID & SCHOOL EMAIL GENERATOR
 // ════════════════════════════════════════════════════════════════
+function saEmailSlug(s) {
+  return String(s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "");
+}
+
+function saDetectEmailPattern(students) {
+  const counts = {
+    first_grad4: 0,
+    called_grad4: 0,
+    id: 0,
+    first_dot_last: 0,
+    called_dot_last: 0,
+    initial_last: 0,
+    first_last: 0,
+    called_last: 0,
+    yy_called: 0,
+  };
+  let domain = "zhongshischool.org";
+  for (const s of students || []) {
+    const em = lc(s && s.f && s.f.Email).trim();
+    if (!em || !em.includes("@")) continue;
+    const [local, dom] = em.split("@");
+    if (dom) domain = dom;
+    const idSlug = saEmailSlug(s.f.Title);
+    const parts = String(s.f.FullName || "").trim().split(/\s+/).filter(Boolean);
+    const first = saEmailSlug(parts[0] || "");
+    const last = saEmailSlug(parts.length > 1 ? parts[parts.length - 1] : "");
+    const called = saEmailSlug(String(s.f.CalledName || "").replace(/\([^)]*\)/g, ""));
+    const mGrad4 = local.match(/^([a-z]+)(20\d{2})$/);
+    if (mGrad4) {
+      if (first && mGrad4[1] === first) counts.first_grad4++;
+      else if (called && mGrad4[1] === called) counts.called_grad4++;
+      else counts.first_grad4++;
+    } else if (idSlug && local === idSlug) counts.id++;
+    else if (first && last && local === `${first}.${last}`) counts.first_dot_last++;
+    else if (called && last && local === `${called}.${last}`) counts.called_dot_last++;
+    else if (first && last && local === `${first[0]}${last}`) counts.initial_last++;
+    else if (first && last && local === `${first}${last}`) counts.first_last++;
+    else if (called && last && local === `${called}${last}`) counts.called_last++;
+    else if (called && /^\d{2}/.test(local) && local.endsWith(called)) counts.yy_called++;
+  }
+  let best = "first_grad4";
+  let max = 0;
+  for (const [k, v] of Object.entries(counts)) {
+    if (v > max) { max = v; best = k; }
+  }
+  return { pattern: best, domain };
+}
+
+function saSuggestStudentEmail({ studentId, gradYY, gradYear, fullName, calledName }, students) {
+  const { pattern, domain } = saDetectEmailPattern(students);
+  const existing = new Set((students || []).map((s) => lc(s && s.f && s.f.Email).trim()).filter(Boolean));
+  const parts = String(fullName || "").trim().split(/\s+/).filter(Boolean);
+  const first = saEmailSlug(parts[0] || "");
+  const last = saEmailSlug(parts.length > 1 ? parts[parts.length - 1] : "");
+  const called = saEmailSlug(String(calledName || "").replace(/\([^)]*\)/g, ""));
+  const idSlug = saEmailSlug(studentId);
+  const y4 = String(gradYear || (gradYY ? `20${gradYY}` : "")).trim();
+
+  let base = "";
+  if (pattern === "first_grad4") {
+    base = first ? `${first}${y4}` : (called ? `${called}${y4}` : "");
+  } else if (pattern === "called_grad4") {
+    base = (called || first) ? `${called || first}${y4}` : "";
+  } else if (pattern === "id") {
+    base = idSlug;
+  } else if (pattern === "called_dot_last") {
+    base = (called || first) && last ? `${called || first}.${last}` : (called || first);
+  } else if (pattern === "initial_last") {
+    base = first && last ? `${first[0]}${last}` : (first || called);
+  } else if (pattern === "first_last") {
+    base = first && last ? `${first}${last}` : (first || called);
+  } else if (pattern === "called_last") {
+    base = (called || first) && last ? `${called || first}${last}` : (called || first);
+  } else if (pattern === "yy_called") {
+    base = (called || first) ? `${gradYY || ""}${called || first}` : "";
+  } else {
+    base = first && last ? `${first}.${last}` : (first || called);
+  }
+  if (!base) return "";
+
+  let candidate = `${base}@${domain}`;
+  if (!existing.has(candidate)) return candidate;
+  // Collision avoidance: for grad4 patterns try first+lastInitial+year first (e.g. seunghob2037@), then numeric suffix
+  if ((pattern === "first_grad4" || pattern === "called_grad4") && last && y4) {
+    const withInit = `${(pattern === "called_grad4" ? (called || first) : first)}${last[0]}${y4}@${domain}`;
+    if (!existing.has(withInit)) return withInit;
+  }
+  for (let i = 2; i < 99; i++) {
+    candidate = `${base}${i}@${domain}`;
+    if (!existing.has(candidate)) return candidate;
+  }
+  return `${base}@${domain}`;
+}
+
 function saRenderAddForm(body, rootMain) {
+  const direct = saIsDirect();
   const grades = (P().grades || []).filter((g) => g !== "ZSA");
   const isZsa = SA.addProgram === "ZSA";
   const nextInfo = saComputeNextId(S.students, {
@@ -1133,11 +2032,13 @@ function saRenderAddForm(body, rootMain) {
         <div>
           <h2 style="margin:0 0 4px">Add New Bobae</h2>
           <p class="muted" style="margin:0;font-size:13px">
-            Student ID is generated automatically from the live SharePoint roster and never reuses past numbers.
+            ${direct
+              ? "Student ID is generated automatically from the live SharePoint roster and never reuses past numbers."
+              : "Student ID is assigned automatically when confirmed by Administration."}
           </p>
         </div>
         <div class="sa-id-preview">
-          <div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.04em">Next Student ID</div>
+          <div class="muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.04em">${direct ? "Next Student ID" : "Estimated Student ID"}</div>
           <div class="sa-id-big" id="saNextIdDisplay">${esc(nextInfo.id)}</div>
           <div class="muted" style="font-size:11.5px">
             Graduates <b>${nextInfo.gradYear}</b> (<code>${nextInfo.yy}</code>) · #${nextInfo.seqPadded} ${isZsa ? "(ZSA 9001+)" : "(WZFS global)"}
@@ -1174,11 +2075,11 @@ function saRenderAddForm(body, rootMain) {
           <label class="sa-field">
             <span>
               Student ID
-              <label style="font-weight:400;margin-left:8px;font-size:11.5px;cursor:pointer">
+              ${direct ? `<label style="font-weight:400;margin-left:8px;font-size:11.5px;cursor:pointer">
                 <input type="checkbox" id="saAddManualId" ${SA.addManualId ? "checked" : ""}> Override manually
-              </label>
+              </label>` : ""}
             </span>
-            <input id="saAddIdInput" name="Title" value="${esc(nextInfo.id)}" ${SA.addManualId ? "" : "readonly"} class="${SA.addManualId ? "" : "sa-readonly"}">
+            <input id="saAddIdInput" name="Title" value="${esc(nextInfo.id)}" ${direct && SA.addManualId ? "" : "readonly"} class="${direct && SA.addManualId ? "" : "sa-readonly"}">
           </label>
 
           <label class="sa-field">
@@ -1188,7 +2089,7 @@ function saRenderAddForm(body, rootMain) {
 
           <label class="sa-field">
             <span>Full name *</span>
-            <input name="FullName" required placeholder="e.g. Seoyeon Lee">
+            <input name="FullName" id="saAddFullName" required placeholder="e.g. Seoyeon Lee">
           </label>
           <label class="sa-field">
             <span>Korean name (optional — for Korean bobaes)</span>
@@ -1197,7 +2098,7 @@ function saRenderAddForm(body, rootMain) {
 
           <label class="sa-field">
             <span>Called name (English / nickname)</span>
-            <input name="CalledName" placeholder="e.g. Vivian">
+            <input name="CalledName" id="saAddCalledName" placeholder="e.g. Vivian">
           </label>
           <label class="sa-field">
             <span>Certificate name</span>
@@ -1206,7 +2107,7 @@ function saRenderAddForm(body, rootMain) {
 
           <label class="sa-field">
             <span>Transport / Boarding</span>
-            <input name="Transport" list="saTransportList" placeholder="Personal Trans, School Bus, or Dorm">
+            <input name="Transport" list="saTransportList" placeholder="Personal Trans, BUS 1, BUS 2, or Dorm">
           </label>
           <label class="sa-field">
             <span>Date of birth</span>
@@ -1214,35 +2115,78 @@ function saRenderAddForm(body, rootMain) {
           </label>
 
           <label class="sa-field">
-            <span>School email (optional)</span>
-            <input name="Email" type="email" placeholder="name@zhongshischool.org">
+            <span>
+              School email
+              <span id="saEmailAutoTag" class="muted" style="font-weight:400;margin-left:6px;font-size:11.5px">(auto-generated)</span>
+            </span>
+            <input name="Email" id="saAddEmail" type="email" value="${esc(saSuggestStudentEmail({ studentId: nextInfo.id, gradYY: nextInfo.yy, gradYear: nextInfo.gradYear, fullName: "", calledName: "" }, S.students))}" placeholder="name2038@zhongshischool.org">
           </label>
           <label class="sa-field">
             <span>Joined semester</span>
             <input name="Joined" value="${esc(defaultJoined)}" placeholder="e.g. Fall 2026">
           </label>
 
-          <div class="sa-field" style="grid-column:1 / -1">
-            <span>Bobae photo (optional — auto-renamed to <code>${esc(nextInfo.id)}.jpg</code>)</span>
-            <div class="row" style="gap:12px;align-items:center;margin-top:4px">
-              <div class="sa-photo-thumb-sm" id="saAddPhotoThumb">
-                ${SA.addPhotoPreview ? `<img src="${esc(SA.addPhotoPreview)}" alt="">` : `<span class="muted">No photo</span>`}
-              </div>
-              <div>
-                <input type="file" id="saAddPhotoFile" accept="image/jpeg,image/png,image/webp">
-                <div class="muted" style="font-size:12px;margin-top:4px">JPG or PNG. You can also upload or replace the photo later in Directory.</div>
+          ${direct ? `
+            <div class="sa-field" style="grid-column:1 / -1">
+              <span>Bobae photo (optional — auto-renamed to <code>${esc(nextInfo.id)}.jpg</code>)</span>
+              <div class="row" style="gap:12px;align-items:center;margin-top:4px">
+                <div class="sa-photo-thumb-sm" id="saAddPhotoThumb">
+                  ${SA.addPhotoPreview ? `<img src="${esc(SA.addPhotoPreview)}" alt="">` : `<span class="muted">No photo</span>`}
+                </div>
+                <div>
+                  <input type="file" id="saAddPhotoFile" accept="image/jpeg,image/png,image/webp">
+                  <div class="muted" style="font-size:12px;margin-top:4px">JPG or PNG. You can also upload or replace the photo later in Directory.</div>
+                </div>
               </div>
             </div>
-          </div>
+          ` : `
+            <label class="sa-field" style="grid-column:1 / -1">
+              <span>Note for Administration (optional)</span>
+              <input name="RequestNote" placeholder="e.g. Starts Monday, transfer student">
+            </label>
+          `}
 
           <div class="sa-form-actions">
-            <button type="submit" class="btn primary" id="saCreateBtn">Create Bobae in SharePoint</button>
-            <span class="muted" style="font-size:12.5px">Re-checks live SharePoint IDs right before saving so concurrent admins never duplicate an ID.</span>
+            <button type="submit" class="btn primary" id="saCreateBtn">${direct ? "Create Bobae in SharePoint" : "Submit New Bobae"}</button>
+            <span class="muted" style="font-size:12.5px">${direct
+              ? "Re-checks live SharePoint IDs right before saving so concurrent admins never duplicate an ID."
+              : "Queued for Administration confirmation. Photo can be added once the record is confirmed."}</span>
           </div>
         </div>
       </form>
     </section>
   `;
+
+  let emailEditedManually = false;
+  const emailInp = $("#saAddEmail", body);
+  const emailTag = $("#saEmailAutoTag", body);
+  const fullInp = $("#saAddFullName", body);
+  const calledInp = $("#saAddCalledName", body);
+  const idInp = $("#saAddIdInput", body);
+
+  const refreshAutoEmail = () => {
+    if (emailEditedManually || !emailInp) return;
+    const suggestion = saSuggestStudentEmail({
+      studentId: (idInp && idInp.value) || nextInfo.id,
+      gradYY: nextInfo.yy,
+      gradYear: nextInfo.gradYear,
+      fullName: fullInp ? fullInp.value : "",
+      calledName: calledInp ? calledInp.value : "",
+    }, S.students);
+    emailInp.value = suggestion;
+    if (emailTag) emailTag.textContent = suggestion ? "(auto-generated)" : "(auto-fills from name)";
+  };
+
+  if (fullInp) fullInp.oninput = refreshAutoEmail;
+  if (calledInp) calledInp.oninput = refreshAutoEmail;
+  if (idInp) idInp.oninput = refreshAutoEmail;
+  if (emailInp) {
+    emailInp.oninput = () => {
+      emailEditedManually = emailInp.value.trim().length > 0;
+      if (emailTag) emailTag.textContent = emailEditedManually ? "(custom)" : "(auto-generated)";
+    };
+  }
+  refreshAutoEmail();
 
   $("#saAddProgram", body).onchange = (e) => {
     SA.addProgram = e.target.value;
@@ -1253,22 +2197,29 @@ function saRenderAddForm(body, rootMain) {
   const zSel = $("#saAddZsaGrade", body);
   if (zSel) zSel.onchange = (e) => { SA.addZsaGrade = e.target.value; saRenderAddForm(body, rootMain); };
 
-  $("#saAddManualId", body).onchange = (e) => {
-    SA.addManualId = e.target.checked;
-    const inp = $("#saAddIdInput", body);
-    inp.readOnly = !SA.addManualId;
-    inp.classList.toggle("sa-readonly", !SA.addManualId);
-    if (!SA.addManualId) inp.value = nextInfo.id;
-  };
+  const manualCb = $("#saAddManualId", body);
+  if (manualCb) {
+    manualCb.onchange = (e) => {
+      SA.addManualId = e.target.checked;
+      const inp = $("#saAddIdInput", body);
+      inp.readOnly = !SA.addManualId;
+      inp.classList.toggle("sa-readonly", !SA.addManualId);
+      if (!SA.addManualId) inp.value = nextInfo.id;
+      refreshAutoEmail();
+    };
+  }
 
-  $("#saAddPhotoFile", body).onchange = (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (SA.addPhotoPreview) { try { URL.revokeObjectURL(SA.addPhotoPreview); } catch (_) {} }
-    SA.addPhotoFile = f || null;
-    SA.addPhotoPreview = f ? URL.createObjectURL(f) : "";
-    const thumb = $("#saAddPhotoThumb", body);
-    if (thumb) thumb.innerHTML = SA.addPhotoPreview ? `<img src="${esc(SA.addPhotoPreview)}" alt="">` : `<span class="muted">No photo</span>`;
-  };
+  const photoInp = $("#saAddPhotoFile", body);
+  if (photoInp) {
+    photoInp.onchange = (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (SA.addPhotoPreview) { try { URL.revokeObjectURL(SA.addPhotoPreview); } catch (_) {} }
+      SA.addPhotoFile = f || null;
+      SA.addPhotoPreview = f ? URL.createObjectURL(f) : "";
+      const thumb = $("#saAddPhotoThumb", body);
+      if (thumb) thumb.innerHTML = SA.addPhotoPreview ? `<img src="${esc(SA.addPhotoPreview)}" alt="">` : `<span class="muted">No photo</span>`;
+    };
+  }
 
   $("#saAddForm", body).onsubmit = async (e) => {
     e.preventDefault();
@@ -1280,15 +2231,49 @@ function saRenderAddForm(body, rootMain) {
       return;
     }
 
+    const grade = isZsa ? "ZSA" : SA.addGrade;
+    if (!direct) {
+      btn.disabled = true;
+      btn.textContent = "Submitting…";
+      try {
+        const fields = {
+          FullName: fullName,
+          CalledName: String(fd.get("CalledName") || "").trim(),
+          CertificateName: String(fd.get("CertificateName") || "").trim() || fullName,
+          Grade: grade,
+          Department: isZsa ? "ZSA" : saDepartmentForGrade(grade),
+          Email: lc(String(fd.get("Email") || "").trim()),
+          Joined: String(fd.get("Joined") || "").trim() || defaultJoined,
+          Status: "Active",
+          ...(String(fd.get("DOB") || "").trim() ? { DOB: String(fd.get("DOB") || "").trim() } : {}),
+          ...(String(fd.get("KoreanName") || "").trim() ? { KoreanName: String(fd.get("KoreanName") || "").trim() } : {}),
+          ...(String(fd.get("Transport") || "").trim() ? { Transport: String(fd.get("Transport") || "").trim() } : {}),
+        };
+        const note = String(fd.get("RequestNote") || "").trim();
+        await saSubmitRequest({
+          type: "add",
+          student: null,
+          fields,
+          note,
+          addMeta: { isZsa, academicGrade: SA.addZsaGrade },
+        });
+        flash("ok", `Submitted ${fields.FullName} (${fields.Grade}) for Administration confirmation.`);
+        viewStudentAdmin(rootMain);
+      } catch (err) {
+        flash("error", err.message || "Could not submit request.");
+        btn.disabled = false;
+        btn.textContent = "Submit New Bobae";
+      }
+      return;
+    }
+
     btn.disabled = true;
     btn.textContent = "Checking live IDs…";
 
     try {
-      // Re-fetch live Students list right before allocating ID to guarantee zero collisions across admins
       const live = await readList(L.students);
       S.students = live;
 
-      const grade = isZsa ? "ZSA" : SA.addGrade;
       const freshNext = saComputeNextId(live, {
         isZsa,
         grade,
@@ -1820,4 +2805,184 @@ function saRenderPromote(body, rootMain) {
       runBtn.textContent = `Apply promotion (${reqs.length})`;
     }
   };
+}
+
+// ════════════════════════════════════════════════════════════════
+// 6. PENDING CONFIRMATIONS & ADMIN APPROVALS
+// ════════════════════════════════════════════════════════════════
+function saActionLabel(req) {
+  if (req.type === "add") return { text: "Add new bobae", cls: "info" };
+  if (req.type === "status") {
+    return req.fields && req.fields.Status === "Withdrawn"
+      ? { text: "Mark left (Withdrawn)", cls: "warn" }
+      : { text: "Restore to Active", cls: "ok" };
+  }
+  return { text: "Edit bobae details", cls: "" };
+}
+
+function saRenderApprovals(body, rootMain) {
+  const direct = saIsDirect();
+  const list = direct ? (SA.requests || []) : saMyRequests();
+  const pending = list.filter((r) => r.status === "pending");
+  const resolved = list.filter((r) => r.status !== "pending");
+
+  body.innerHTML = `
+    <section class="card" style="margin-bottom:14px">
+      <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div>
+          <h2 style="margin:0 0 4px">${direct ? "Pending Administration Approvals" : "Submitted Changes"}</h2>
+          <p class="muted" style="margin:0;font-size:13px">
+            ${direct
+              ? "Review and double-check additions, withdrawals, and profile updates before they update the live SharePoint roster."
+              : "Changes you submit appear here until confirmed by Administration."}
+          </p>
+        </div>
+        <button type="button" class="btn small" id="saReloadReqs">Check for updates</button>
+      </div>
+    </section>
+
+    ${pending.length ? pending.map((req) => {
+      const tag = saActionLabel(req);
+      const diffs = saDiffRows(req);
+      const estId = req.type === "add"
+        ? saComputeNextId(S.students || [], {
+            isZsa: Boolean((req.addMeta && req.addMeta.isZsa) || req.grade === "ZSA"),
+            grade: req.grade || "G1",
+            academicGrade: (req.addMeta && req.addMeta.academicGrade) || "G10",
+            academicYear: P().academicYear,
+          }).id
+        : req.studentId;
+      return `
+        <section class="card" style="margin-bottom:12px">
+          <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+            <div>
+              <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+                <span class="badge ${tag.cls}">${esc(tag.text)}</span>
+                <b>${esc(req.studentName || (req.fields && req.fields.FullName) || "Bobae")}</b>
+                ${req.grade ? `<span class="badge">${esc(req.grade)}</span>` : ""}
+                ${estId ? `<code class="sa-id">${esc(estId)}${req.type === "add" ? " (auto)" : ""}</code>` : ""}
+              </div>
+              <div class="muted" style="font-size:12.5px;margin-top:4px">
+                Requested by <b>${esc(req.requestedByName || req.requestedBy)}</b> · ${esc(saFormatStamp(req.requestedAt))}
+                ${req.note ? ` · Note: <i>“${esc(req.note)}”</i>` : ""}
+              </div>
+            </div>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              ${direct ? `
+                <button type="button" class="btn small primary" data-sa-approve="${esc(req.id)}">Approve &amp; Apply</button>
+                <button type="button" class="btn small sa-btn-danger" data-sa-decline="${esc(req.id)}">Decline</button>
+              ` : `
+                <span class="badge warn">Pending confirmation</span>
+                <button type="button" class="btn small" data-sa-cancel="${esc(req.id)}">Cancel</button>
+              `}
+            </div>
+          </div>
+          ${diffs.length ? `
+            <table class="sa-table sa-compact">
+              <thead>
+                <tr>
+                  <th style="width:160px">Field</th>
+                  ${req.type === "add" ? `<th>Value</th>` : `<th>Current</th><th>Requested</th>`}
+                </tr>
+              </thead>
+              <tbody>
+                ${diffs.map((d) => req.type === "add"
+                  ? `<tr><td class="muted">${esc(d.label)}</td><td><b>${esc(d.newVal)}</b></td></tr>`
+                  : `<tr><td class="muted">${esc(d.label)}</td><td>${esc(d.oldVal)}</td><td><b>${esc(d.newVal)}</b></td></tr>`).join("")}
+              </tbody>
+            </table>
+          ` : `<div class="muted" style="font-size:13px">No field changes detected.</div>`}
+        </section>
+      `;
+    }).join("") : `
+      <section class="card" style="margin-bottom:14px">
+        <p class="muted" style="margin:0;font-size:13.5px">${direct ? "No pending requests right now. All roster submissions are up to date." : "You have no pending changes right now."}</p>
+      </section>
+    `}
+
+    ${resolved.length ? `
+      <section class="card">
+        <details>
+          <summary style="cursor:pointer;font-weight:600;font-size:13.5px">Recent decisions (${resolved.length})</summary>
+          <div style="overflow-x:auto;margin-top:10px">
+            <table class="sa-table sa-compact">
+              <thead><tr><th>Action</th><th>Bobae</th><th>Requested by</th><th>Outcome</th><th>Reviewed by</th></tr></thead>
+              <tbody>
+                ${resolved.map((r) => {
+                  const tag = saActionLabel(r);
+                  const stCls = r.status === "approved" ? "ok" : r.status === "declined" ? "warn" : "";
+                  const stTxt = r.status === "approved" ? `Confirmed${r.assignedId ? ` · ${r.assignedId}` : ""}` : r.status === "declined" ? "Declined" : "Cancelled";
+                  return `
+                    <tr>
+                      <td>${esc(tag.text)}</td>
+                      <td><b>${esc(r.studentName || (r.fields && r.fields.FullName) || "—")}</b> ${r.grade ? `<span class="muted">(${esc(r.grade)})</span>` : ""}</td>
+                      <td>${esc(r.requestedByName || r.requestedBy)}<div class="muted" style="font-size:11.5px">${esc(saFormatStamp(r.requestedAt))}</div></td>
+                      <td><span class="badge ${stCls}">${esc(stTxt)}</span>${r.declineReason ? `<div class="muted" style="font-size:11.5px">${esc(r.declineReason)}</div>` : ""}</td>
+                      <td>${esc(r.resolvedByName || "—")}<div class="muted" style="font-size:11.5px">${esc(saFormatStamp(r.resolvedAt))}</div></td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+    ` : ""}
+  `;
+
+  $("#saReloadReqs", body).onclick = async () => {
+    await saLoadRequests();
+    viewStudentAdmin(rootMain);
+  };
+
+  $$("[data-sa-approve]", body).forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.dataset.saApprove;
+      btn.disabled = true;
+      btn.textContent = "Applying…";
+      try {
+        const { req, assignedId } = await saApproveRequest(id);
+        flash("ok", `Confirmed & applied: ${req.studentName || (req.fields && req.fields.FullName)} (${assignedId}).`);
+        viewStudentAdmin(rootMain);
+      } catch (err) {
+        flash("error", err.message || "Could not apply request.");
+        btn.disabled = false;
+        btn.textContent = "Approve & Apply";
+      }
+    };
+  });
+
+  $$("[data-sa-decline]", body).forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.dataset.saDecline;
+      btn.disabled = true;
+      btn.textContent = "Declining…";
+      try {
+        await saDeclineRequest(id, "");
+        flash("ok", "Request declined.");
+        viewStudentAdmin(rootMain);
+      } catch (err) {
+        flash("error", err.message || "Could not decline request.");
+        btn.disabled = false;
+        btn.textContent = "Decline";
+      }
+    };
+  });
+
+  $$("[data-sa-cancel]", body).forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.dataset.saCancel;
+      btn.disabled = true;
+      btn.textContent = "Cancelling…";
+      try {
+        await saCancelRequest(id);
+        flash("ok", "Request cancelled.");
+        viewStudentAdmin(rootMain);
+      } catch (err) {
+        flash("error", err.message || "Could not cancel request.");
+        btn.disabled = false;
+        btn.textContent = "Cancel";
+      }
+    };
+  });
 }

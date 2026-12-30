@@ -238,6 +238,7 @@ window.APP_CONFIG = {
     "babuan@zhongshischool.org", "awang@zhongshischool.org", "mbardinas@zhongshischool.org",
     "sfeng@zhongshischool.org", "rqi@zhongshischool.org", "cguo@zhongshischool.org",
     "w_reacher@zhongshischool.org", "mcho@zhongshischool.org",
+    "rragpa@zhongshischool.org",
     "asumeg-ang@zhongshischool.org",   // Arsenio Sumeg-ang — Principal & G11 Economics
     "glenj@zhongshischool.org", "gjoshua@zhongshischool.org",
   ],

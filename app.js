@@ -366,7 +366,8 @@ const advisorGrades = () => P().grades.filter((g) => advisorEmails(g).includes(S
 const canAdvise = (g) => isAdmin() || isPrincipal() || advisorGrades().includes(g) || isDivisionHeadOf(g);
 // Admin team: the only people who generate report cards (Export).
 const isReportTeam = () => isAdmin() || (P().reportTeam || []).map(lc).includes(S.me);
-const canStudentAdmin = () => isReportTeam();
+const canStudentAdminDirect = () => isReportTeam();
+const canStudentAdmin = () => isReportTeam() || isLeader();
 const canTranscript = () => isReportTeam() || (P().transcriptTeam || []).map(lc).includes(S.me);
 const isAwardsOnly = () => (P().awardsOnly || []).map(lc).includes(S.me);
 // Division heads (e.g. Head of Primary for G1–G5): full advisor-level access, awards, reports & certificates strictly for their assigned grades.
@@ -410,9 +411,9 @@ function tabsFor() {
   const teaches = isAdmin() || isPrincipal() || (P().staff || []).map(lc).includes(S.me) || advisorGrades().length > 0 || hasOwnClass;
   const hasAdvisorScope = advisorGrades().length > 0 || headGrades().length > 0;
   if (isLibrarian() && !teaches && !isReportTeam()) return [["certs", "Certificates"], ["help", "Help"]];
-  // Leadership who don't teach (Chairman, Vice President): executive dashboard, no advisor view.
+  // Leadership who don't teach (Chairman, Vice President): executive dashboard, Bobaes (view/export + request), PDE.
   if (isLeader() && !teaches && !isPrincipal() && !isReportTeam() && !headGrades().length) {
-    return [["review", "Dashboard"], ...(canTranscript() ? [["transcript", "Transcripts"]] : []), ["pde", "PDE"], ["help", "Help"]];
+    return [["review", "Dashboard"], ...(canTranscript() ? [["transcript", "Transcripts"]] : []), ["students", "Bobaes"], ["pde", "PDE"], ["help", "Help"]];
   }
   // Admin / report team members who don't teach (Ryan, Peter, Keating, Andy Kim):
   // If also Leadership (e.g. Andy Kim), show the Leadership Dashboard + PDE and omit Advisor view unless they actually advise a grade.
@@ -444,6 +445,7 @@ function tabsFor() {
   else {
     if (headGrades().length) t.push(["export", "Report cards"]);
     if (canTranscript()) t.push(["transcript", "Transcripts"]);
+    if (canStudentAdmin()) t.push(["students", "Bobaes"]);
   }
   if (isAdmin()) t.push(["setup", "Setup"]);
   t.push(["pde", "PDE"], ["help", "Help"]);
@@ -918,9 +920,18 @@ function viewEntry(main) {
         if (Object.keys(unsaved).length) { state.className = "rowstate err"; state.textContent = "Part not saved"; }
         else { state.textContent = "Saved ✓"; state.title = ""; }
       } catch (e) {
+        const msg = String(e && e.message || "");
+        if ("NoCambridgeExam" in fields && /NoCambridgeExam|not recognized|does not exist|invalidRequest/i.test(msg)) {
+          delete unsaved.NoCambridgeExam;
+          const cb = $(".noexam", tr);
+          if (cb) cb.checked = !!r.f.NoCambridgeExam;
+          state.className = "rowstate err"; state.textContent = "Column missing"; state.title = msg;
+          flash("warn", `Couldn't save "No Exam¹" for ${r.f.FullName}: ask ICT to run Setup → Step 1 once to add the NoCambridgeExam column. Score, Behaviour, and Remarks still save normally.`);
+          return;
+        }
         Object.assign(unsaved, fields);
-        state.className = "rowstate err"; state.textContent = "Not saved"; state.title = e.message;
-        flash("error", `Couldn't save ${r.f.FullName}: ${e.message}. Change anything on the row to try again.`);
+        state.className = "rowstate err"; state.textContent = "Not saved"; state.title = msg;
+        flash("error", `Couldn't save ${r.f.FullName}: ${msg}. Change anything on the row to try again.`);
       }
     };
     const score = $(".score", tr), beh = $(".beh", tr), rem = $(".remark", tr);
@@ -1743,37 +1754,43 @@ function viewAwards(main) {
       }
     }
     $("#awSave").disabled = true; $("#awSave").textContent = "Saving…";
-    const url = itemsUrl(L.awards), points = $("#awPoints").value.trim(), date = $("#awDate").value;
-    const res = await batch(ids.map((id) => { const s = studentById(id).f; return { method: "POST", url, body: { fields: {
-      Title: id, StudentID: id, FullName: s.FullName, CalledName: s.CalledName || "", Grade: s.Grade,
-      Category: c.f.Category, AwardName: awardName, CertificateType: ty.value, Points: points,
-      ...term(), AwardDate: date ? date + "T00:00:00Z" : null, AwardedBy: S.meName,
-      Detail: $("#awDetail").value.replace(/\s+/g, " ").trim(), NoPrint: !!$("#awNoPrint").checked, Printed: false } } }; }));
-    const bad = batchFailures(res);
-    const savedNames = ids.map((id) => { const s = studentById(id)?.f; return s ? `${s.FullName}${s.CalledName ? ` (${s.CalledName})` : ""} [${s.Grade}]` : id; });
-    const isGreenCard = /\bgreen\s*card/i.test(c.f.Category || "") || /\bgreen\s*card/i.test(awardName);
-    await loadAwards();
-    S.awSel.clear(); S.awForm.title = ""; S.awForm.points = ""; S.awForm.detail = ""; S.awForm.noPrint = false; render();
-    if (bad.length) {
-      flash("error", `${bad.length} award(s) could not be saved: ${bad[0]?.body?.error?.message || ""}`);
-    } else if (isGreenCard) {
-      const peterEmail = "pgao@zhongshischool.org";
-      const note = `Hi Peter,\n\nGreen Card award updated in the Reporting Portal (${P().semester} ${P().academicYear}) and ready for printing:\n• Award: ${awardName}\n• Bobaes: ${savedNames.join(", ")}\n\nThank you,\n${S.meName}`;
-      const mailHref = `mailto:${peterEmail}?subject=${encodeURIComponent(`Green Card ready to print — ${awardName}`)}&body=${encodeURIComponent(note)}`;
-      const f = $("#flash");
-      if (f) {
-        f.innerHTML = `<div class="notice ok" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap">
-          <span><b>Saved "${esc(awardName)}" for ${ids.length} bobae${ids.length > 1 ? "s" : ""}.</b> Reminder: <b>Peter Gao</b> prints Green Cards — please inform him now.</span>
-          <span class="row" style="gap:6px">
-            <a class="btn small primary" href="${esc(mailHref)}">Email Peter Gao</a>
-            <button type="button" class="btn small" id="copyPeterNote">Copy note for Peter</button>
-          </span>
-        </div>`;
-        const cp = $("#copyPeterNote");
-        if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(note); cp.textContent = "Copied ✓"; } catch (_) { flash("ok", "Ready to paste to Peter Gao."); } };
+    try {
+      const url = itemsUrl(L.awards), points = $("#awPoints").value.trim(), date = $("#awDate").value;
+      const validIds = ids.filter((id) => studentById(id));
+      const res = await batch(validIds.map((id) => { const s = studentById(id).f; return { method: "POST", url, body: { fields: {
+        Title: id, StudentID: id, FullName: s.FullName, CalledName: s.CalledName || "", Grade: s.Grade,
+        Category: c.f.Category, AwardName: awardName, CertificateType: ty.value, Points: points,
+        ...term(), AwardDate: date ? date + "T00:00:00Z" : null, AwardedBy: S.meName,
+        Detail: $("#awDetail").value.replace(/\s+/g, " ").trim(), NoPrint: !!$("#awNoPrint").checked, Printed: false } } }; }));
+      const bad = batchFailures(res);
+      const savedNames = validIds.map((id) => { const s = studentById(id)?.f; return s ? `${s.FullName}${s.CalledName ? ` (${s.CalledName})` : ""} [${s.Grade}]` : id; });
+      const isGreenCard = /\bgreen\s*card/i.test(c.f.Category || "") || /\bgreen\s*card/i.test(awardName);
+      await loadAwards();
+      S.awSel.clear(); S.awForm.title = ""; S.awForm.points = ""; S.awForm.detail = ""; S.awForm.noPrint = false; render();
+      if (bad.length) {
+        flash("error", `${bad.length} award(s) could not be saved: ${bad[0]?.body?.error?.message || ""}`);
+      } else if (isGreenCard) {
+        const peterEmail = "pgao@zhongshischool.org";
+        const note = `Hi Peter,\n\nGreen Card award updated in the Reporting Portal (${P().semester} ${P().academicYear}) and ready for printing:\n• Award: ${awardName}\n• Bobaes: ${savedNames.join(", ")}\n\nThank you,\n${S.meName}`;
+        const mailHref = `mailto:${peterEmail}?subject=${encodeURIComponent(`Green Card ready to print — ${awardName}`)}&body=${encodeURIComponent(note)}`;
+        const f = $("#flash");
+        if (f) {
+          f.innerHTML = `<div class="notice ok" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+            <span><b>Saved "${esc(awardName)}" for ${validIds.length} bobae${validIds.length > 1 ? "s" : ""}.</b> Reminder: <b>Peter Gao</b> prints Green Cards — please inform him now.</span>
+            <span class="row" style="gap:6px">
+              <a class="btn small primary" href="${esc(mailHref)}">Email Peter Gao</a>
+              <button type="button" class="btn small" id="copyPeterNote">Copy note for Peter</button>
+            </span>
+          </div>`;
+          const cp = $("#copyPeterNote");
+          if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(note); cp.textContent = "Copied ✓"; } catch (_) { flash("ok", "Ready to paste to Peter Gao."); } };
+        }
+      } else {
+        flash("ok", `Saved "${awardName}" for ${validIds.length} bobae${validIds.length > 1 ? "s" : ""}.`);
       }
-    } else {
-      flash("ok", `Saved "${awardName}" for ${ids.length} bobae${ids.length > 1 ? "s" : ""}.`);
+    } catch (e) {
+      $("#awSave").disabled = false; $("#awSave").textContent = "Save award";
+      flash("error", `Couldn't save award: ${e && e.message ? e.message : "network error"}. Please try again.`);
     }
   };
   $$("[data-del]").forEach((b) => (b.onclick = async () => {
