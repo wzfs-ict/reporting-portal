@@ -1558,11 +1558,22 @@ const mayGive = (c, grade) => !advisorOnly(c) || isAdmin() || isPrincipal() || a
 // Categories kept to named people (config awardCategoryGivers, e.g. PTL Awards). null = anyone may give.
 const catGivers = (cat) => { const m = P().awardCategoryGivers || {}, k = Object.keys(m).find((x) => lc(x) === lc(cat)); return k ? m[k].map(lc) : null; };
 const mayGiveCat = (cat, who = S.me) => { const g = catGivers(cat); return !g || g.includes(who) || P().admins.map(lc).includes(who); };
+const SUBJECT_TEACHER_AWARDS = [
+  { id: "__sta_best", prefix: "Best in", label: "Best in… (choose subject)", criteria: "Highest overall grade in your subject. Can be awarded per class and to multiple bobaes (e.g. ties or different class levels)." },
+  { id: "__sta_improved", prefix: "Most Improved in", label: "Most Improved in… (choose subject)", criteria: "Most academic improvement in your subject. Can be awarded per class and to multiple bobaes (e.g. ties or different class levels)." },
+  { id: "__sta_high", prefix: "High Achievement in", label: "High Achievement in… (choose subject)", criteria: "Highest Final Exam score in your subject. Can be awarded per class and to multiple bobaes (e.g. ties or different class levels)." },
+];
+const isSubjectTeacherCat = (cat) => /^subject\s+teacher\s+awards?$/i.test(String(cat || "").trim());
 // Categories offered: every grade sees them all (teachers choose); at Midterm only the midterm ones
 // (config midtermAwardCategories: Honours & High Honours). Restricted categories only for their givers.
 function awardCategoriesFor() {
   const mid = isMidterm() ? (P().midtermAwardCategories || []).map(lc) : null;
-  return [...new Set(S.catalogue.map((c) => c.f.Category).filter(Boolean))].filter((c) => (!mid || mid.includes(lc(c))) && mayGiveCat(c));
+  const cats = [...new Set(S.catalogue.map((c) => c.f.Category).filter(Boolean))];
+  if (!mid && !cats.some(isSubjectTeacherCat)) {
+    const existingStaCat = (S.catalogueAll || []).map((c) => c.f.Category).find(isSubjectTeacherCat);
+    cats.push(existingStaCat || "Subject Teacher Award");
+  }
+  return cats.filter((c) => (!mid || mid.includes(lc(c))) && mayGiveCat(c));
 }
 // Awards whose name already says "(Midterm)" or "(Finals)" only show in that period.
 const periodTagged = (c) => /\((midterm|finals?)\)\s*$/i.test(c.f.Title || "");
@@ -1571,13 +1582,15 @@ const wrongPeriod = (c) => !P().awardCatchup && periodTagged(c) && /\(midterm\)\
 const isGeneralTA = (c) => Boolean(c && /^(?:subject\s+)?teach(?:er|ing)\s+assistant(?:\s*[-–:]\s*(?:all\s+subjects?|subject|general)|\s*\((?:all\s+subjects?|subject|general)\))?$/i.test(String(c.f.Title || "").trim()));
 function awardOptions(cat, selectedId) {
   if (!cat) return `<option value="">Choose a category first</option>`;
+  if (isSubjectTeacherCat(cat)) {
+    return `<option value="">Choose…</option>` + SUBJECT_TEACHER_AWARDS.map((a) => `<option value="${esc(a.id)}" ${a.id === selectedId ? "selected" : ""}>${esc(a.label)} · All year</option>`).join("");
+  }
   const rank = (c) => (c.f.Season === P().semester ? 0 : !c.f.Season || c.f.Season === "Both" ? 1 : 2);   // this semester's first
   const list = S.catalogue.filter((c) => c.f.Category === cat && !wrongPeriod(c)).sort((a, b) => rank(a) - rank(b) || (a.f.Title || "").localeCompare(b.f.Title || ""));
   return `<option value="">Choose…</option>` + list.map((c) => `<option value="${esc(c.id)}" ${c.id === selectedId ? "selected" : ""}>${esc(c.f.Title)}${isGeneralTA(c) ? " (choose subject)" : ""} · ${seasonLabel(c.f.Season)}${advisorOnly(c) ? " · advisors only" : ""}</option>`).join("");
 }
 function viewAwards(main) {
   const F = S.awForm;
-  if (F.cat && !S.catalogue.some((c) => c.f.Category === F.cat)) Object.assign(F, { cat: "", id: "" });
   const grades = P().grades;
   if (!S.awGrade) S.awGrade = advisorGrades()[0] || grades[0];
   const g = S.awGrade;
@@ -1624,7 +1637,7 @@ function viewAwards(main) {
         <div id="awCriteria" class="small" style="margin-top:6px"></div>
         <label style="margin-top:8px" id="awTitleWrap" hidden><span>Award title for your subject, in your own words (e.g. ICT: Coding Champion)</span><input id="awTitle" maxlength="120" value="${esc(F.title || "")}"></label>
         <div id="awSubjWrap" hidden style="margin-top:8px">
-          <label><span>Subject / area (for Teacher Assistant)</span><select id="awSubj"></select></label>
+          <label><span id="awSubjLabel">Subject / area</span><select id="awSubj"></select></label>
           <label id="awSubjOtherWrap" hidden style="margin-top:6px"><span>Type subject or area</span><input id="awSubjOther" maxlength="60" placeholder="e.g. Art, Chinese, Robotics" value="${esc(F.subjOther || "")}"></label>
           <p class="small muted" id="awSubjPreview" style="margin:4px 0 0"></p>
         </div>
@@ -1648,28 +1661,70 @@ function viewAwards(main) {
         <td>${a.by === S.me || isAdmin() ? `<button class="btn small danger" data-del="${a.id}">Delete</button>` : ""}</td></tr>`).join("")}
         ${!visible.length ? `<tr><td colspan="9" class="muted">None yet.</td></tr>` : ""}
       </tbody></table></div>`;
-  const current = () => S.catalogue.find((x) => x.id === $("#awName").value);
-  const askSubject = (c) => isGeneralTA(c);
-  const taSubjects = (() => {
+  const current = () => {
+    const val = $("#awName").value;
+    const sta = SUBJECT_TEACHER_AWARDS.find((a) => a.id === val);
+    if (sta) {
+      return {
+        id: sta.id,
+        _sta: sta,
+        f: {
+          Title: sta.prefix,
+          Category: $("#awCat").value || "Subject Teacher Award",
+          CertificateType: "Teacher Award",
+          Season: "Both",
+          Criteria: sta.criteria,
+          Active: true,
+        },
+      };
+    }
+    return S.catalogue.find((x) => x.id === val);
+  };
+  const askSubject = (c) => Boolean(c && (c._sta || isGeneralTA(c)));
+  const subjectGroups = (() => {
     const base = ["Art", "Biology", "Business", "Chemistry", "Chinese", "Computer Science", "Drama", "Economics", "English", "Geography", "History", "ICT", "Library", "Mathematics", "Music", "PE", "Physics", "Science", "Social Studies"];
-    const fromSchool = (S.subjects || []).filter((s) => s.f.PrintsOnCard !== false && s.f.Title && !/^elective/i.test(s.f.Title))
-      .map((s) => String(s.f.Title).replace(/^(IGCSE|AS|A2|A[- ]?Level)\s+/i, "").trim()).filter(Boolean);
-    return [...new Set([...base, ...fromSchool])].sort((a, b) => a.localeCompare(b));
+    const activeSubs = (S.subjects || []).filter((s) => s.f.PrintsOnCard !== false && s.f.Title);
+    const gradeSubs = [];
+    const seen = new Set();
+    for (const s of activeSubs.filter((x) => x.f.Grade === g)) {
+      const t = String(s.f.Title).trim();
+      if (t && !seen.has(lc(t))) { seen.add(lc(t)); gradeSubs.push(t); }
+    }
+    const otherSubs = [];
+    const addOther = (t) => {
+      const clean = String(t || "").trim();
+      if (clean && !seen.has(lc(clean))) { seen.add(lc(clean)); otherSubs.push(clean); }
+    };
+    for (const s of activeSubs) {
+      const t = String(s.f.Title).trim();
+      addOther(t);
+      const stripped = t.replace(/^(IGCSE|AS|A2|A[- ]?Level)\s+/i, "").trim();
+      if (stripped && stripped !== t) addOther(stripped);
+    }
+    base.forEach(addOther);
+    otherSubs.sort((a, b) => a.localeCompare(b));
+    return { gradeSubs, otherSubs };
   })();
   const subjSel = $("#awSubj");
-  subjSel.innerHTML = `<option value="">Choose subject…</option>${taSubjects.map((s) => `<option value="${esc(s)}" ${s === F.subj ? "selected" : ""}>${esc(s)}</option>`).join("")}<option value="__other__" ${F.subj === "__other__" ? "selected" : ""}>Other (type below)…</option>`;
-  const pickedSubj = () => (subjSel.value === "__other__" ? $("#awSubjOther").value.replace(/\s+/g, " ").trim() : subjSel.value);
-  const isSubjectTeacherAward = (c) => {
-    const selType = $("#awType")?.value || c?.f.CertificateType || "";
-    if (!c || selType === "Service Points" || c.f.CertificateType === "Service Points") return false;
-    return selType === "Teacher Award"
-      || c.f.CertificateType === "Teacher Award"
-      || /\bsubject\s+teacher\s+award\b/i.test(c.f.Title || "")
-      || Boolean(c.f.CustomTitle);
+  const renderSubjOptions = (selVal) => {
+    const opt = (s) => `<option value="${esc(s)}" ${s === selVal ? "selected" : ""}>${esc(s)}</option>`;
+    const gHtml = subjectGroups.gradeSubs.length
+      ? `<optgroup label="Subjects in ${esc(g)}">${subjectGroups.gradeSubs.map(opt).join("")}</optgroup>`
+      : "";
+    const oHtml = subjectGroups.otherSubs.length
+      ? `<optgroup label="All school subjects">${subjectGroups.otherSubs.map(opt).join("")}</optgroup>`
+      : "";
+    subjSel.innerHTML = `<option value="">Choose subject…</option>${gHtml}${oHtml}<option value="__other__" ${selVal === "__other__" ? "selected" : ""}>Other (type below)…</option>`;
   };
-  const myTeacherAwards = () => S.awards.filter((a) => {
+  renderSubjOptions(F.subj || "");
+  const pickedSubj = () => (subjSel.value === "__other__" ? $("#awSubjOther").value.replace(/\s+/g, " ").trim() : subjSel.value);
+  // Subject Teacher Awards (Best in / Most Improved / High Achievement) have no per-teacher cap:
+  // teachers can award all three per class/grade and to multiple bobaes (e.g. ties or class levels).
+  // Only the personal custom-title Teacher Award (CustomTitle = Yes, e.g. Good Samaritan) is 1 per semester per teacher.
+  const isCustomTeacherAward = (c) => Boolean(c && !c._sta && c.f.CustomTitle && c.f.CertificateType !== "Service Points");
+  const myCustomTeacherAwards = () => S.awards.filter((a) => {
     if (a.by !== S.me || a.f.CertificateType === "Service Points") return false;
-    if (a.f.CertificateType === "Teacher Award" || /\bsubject\s+teacher\s+award\b/i.test(a.f.AwardName || "")) return true;
+    if (isSubjectTeacherCat(a.f.Category) || /^(?:best\s+in|most\s+improved|high\s+achiev(?:e)?ment)\b/i.test(a.f.AwardName || "")) return false;
     const catMatch = S.catalogue.some((x) => x.f.Category === a.f.Category && x.f.CustomTitle && x.f.CertificateType !== "Service Points");
     return catMatch && !S.catalogue.some((x) => x.f.Title === a.f.AwardName && !x.f.CustomTitle);
   });
@@ -1680,26 +1735,32 @@ function viewAwards(main) {
     $("#awTitleWrap").hidden = !(c && c.f.CustomTitle);
     const needSubj = askSubject(c);
     $("#awSubjWrap").hidden = !needSubj;
+    const sl = $("#awSubjLabel");
+    if (sl) sl.textContent = c && c._sta ? `Subject (${g} subjects listed first)` : "Subject / area (for Teacher Assistant)";
     $("#awSubjOtherWrap").hidden = !(needSubj && subjSel.value === "__other__");
     const pv = $("#awSubjPreview");
-    if (pv) pv.textContent = needSubj ? (pickedSubj() ? `Prints on report card as: Teacher Assistant – ${pickedSubj()}` : "Pick a subject above (e.g. Art, Chinese, ICT, Library).") : "";
+    if (pv) {
+      if (!needSubj) pv.textContent = "";
+      else if (c && c._sta) pv.textContent = pickedSubj() ? `Prints on report card & certificate as: ${c._sta.prefix} ${pickedSubj()}` : `Pick a subject above (e.g. ${c._sta.prefix} English).`;
+      else pv.textContent = pickedSubj() ? `Prints on report card as: Teacher Assistant – ${pickedSubj()}` : "Pick a subject above (e.g. Art, Chinese, ICT, Library).";
+    }
     $("#awMonthWrap").hidden = !(c && c.f.AskMonth);
     const isPoints = c && c.f.CertificateType === "Service Points";
     $("#awPointsLabel").textContent = isPoints ? "Service points (required): a number like 16, or Gold / Silver / Bronze." : "Service points (optional). A number like 16, or Gold / Silver / Bronze. Leave blank for a certificate.";
     const blocked = c ? [...new Set([...S.awSel].map((id) => studentById(id)?.f.Grade).filter((g) => !mayGive(c, g)))] : [];
-    const isSTA = isSubjectTeacherAward(c);
-    const mySTA = isSTA ? myTeacherAwards() : [];
-    const staBlocked = isSTA && !isAdmin() && !isPrincipal() && (mySTA.length >= 1 || n > 1);
-    const staWarn = staBlocked
-      ? (mySTA.length >= 1
-        ? notice("warn", `<b>Limit reached (1 per semester).</b> You have already given your Subject Teacher Award this semester to <b>${esc(mySTA[0].f.FullName || mySTA[0].f.StudentID)}</b> (${esc(mySTA[0].f.AwardName)}). Delete that row in the table below first if you want to change your choice.`)
-        : notice("warn", `<b>Select 1 bobae only.</b> Each subject teacher is allowed only <b>one</b> Subject Teacher Award per semester.`))
-      : (isSTA ? `<p class="small muted">Limit: 1 Subject Teacher Award per semester per subject teacher${mySTA.length ? ` (you have given ${mySTA.length})` : ""}.</p>` : "");
+    const isCTA = isCustomTeacherAward(c);
+    const myCTA = isCTA ? myCustomTeacherAwards() : [];
+    const ctaBlocked = isCTA && !isAdmin() && !isPrincipal() && (myCTA.length >= 1 || n > 1);
+    const ctaWarn = ctaBlocked
+      ? (myCTA.length >= 1
+        ? notice("warn", `<b>Limit reached (1 per semester).</b> You have already given your personal Teacher Award this semester to <b>${esc(myCTA[0].f.FullName || myCTA[0].f.StudentID)}</b> (${esc(myCTA[0].f.AwardName)}). Delete that row in the table below first if you want to change your choice.`)
+        : notice("warn", `<b>Select 1 bobae only.</b> Each teacher may give <b>one</b> personal Teacher Award (custom title) per semester.`))
+      : (isCTA ? `<p class="small muted">Limit: 1 personal Teacher Award (custom title) per semester per teacher${myCTA.length ? ` (you have given ${myCTA.length})` : ""}.</p>` : "");
     $("#awCriteria").innerHTML = (c && c.f.Criteria ? notice("", `<b>Criteria:</b> ${esc(c.f.Criteria)}`) : "")
       + (blocked.length ? notice("warn", `<b>Advisors only.</b> Only the ${blocked.map(esc).join(" / ")} advisor or co-advisor can give this award. Please pass the name to them.`)
         : advisorOnly(c) ? `<p class="small muted">Advisors only: you're the advisor for this grade.</p>` : "")
-      + staWarn;
-    const ready = n && c && !blocked.length && !staBlocked && (!c.f.CustomTitle || $("#awTitle").value.trim()) && (!needSubj || pickedSubj()) && (!isPoints || $("#awPoints").value.trim());
+      + ctaWarn;
+    const ready = n && c && !blocked.length && !ctaBlocked && (!c.f.CustomTitle || $("#awTitle").value.trim()) && (!needSubj || pickedSubj()) && (!isPoints || $("#awPoints").value.trim());
     $("#awSave").disabled = !ready;
   };
   const remember = () => Object.assign(S.awForm, { cat: $("#awCat").value, id: $("#awName").value, type: $("#awType").value, points: $("#awPoints").value,
@@ -1716,41 +1777,44 @@ function viewAwards(main) {
   cat.onchange = () => {
     nm.disabled = !cat.value;
     nm.innerHTML = awardOptions(cat.value, "");
+    if (isSubjectTeacherCat(cat.value) && P().certificateTypes.includes("Teacher Award")) ty.value = "Teacher Award";
     remember(); updSel();
   };
   nm.onchange = () => {
     const c = current();
     if (c && P().certificateTypes.includes(c.f.CertificateType)) ty.value = c.f.CertificateType;
-    if (askSubject(c) && !subjSel.value && /library/i.test(c.f.Category || "")) subjSel.value = "Library";
+    if (askSubject(c) && !subjSel.value && !c._sta && /library/i.test(c.f.Category || "")) subjSel.value = "Library";
     remember(); updSel();
   };
   $("#awSave").onclick = async () => {
     const c = current(); if (!c) return;
     if ([...S.awSel].some((id) => !mayGive(c, studentById(id)?.f.Grade))) return flash("warn", "This award can only be given by the bobae's advisor, co-advisor, or division head.");
     if (!mayGiveCat(c.f.Category)) return flash("warn", `${c.f.Category} can only be given by ${catGivers(c.f.Category).map(nameOf).join(", ")}.`);
-    // What prints on the report card: the teacher's own title, "Teacher Assistant – Subject", "Award – Month", or the catalogue name.
+    // What prints on the report card: "Best in / Most Improved in / High Achievement in Subject", teacher's own title, "Teacher Assistant – Subject", "Award – Month", or the catalogue name.
     // Midterm awards are marked "(Midterm)" so they're told apart from the Final ones (unless the name already says so).
     const cleanBaseTitle = String(c.f.Title || "").replace(/\s*\((?:subject|general|all subjects?)\)\s*$/i, "").trim();
-    const awardName = (c.f.CustomTitle
-      ? $("#awTitle").value.replace(/\s+/g, " ").trim()
-      : askSubject(c)
-        ? `${cleanBaseTitle} – ${pickedSubj()}`
-        : c.f.AskMonth ? `${c.f.Title} – ${$("#awMonth").value}` : c.f.Title)
+    const awardName = (c._sta
+      ? `${c._sta.prefix} ${pickedSubj()}`
+      : c.f.CustomTitle
+        ? $("#awTitle").value.replace(/\s+/g, " ").trim()
+        : askSubject(c)
+          ? `${cleanBaseTitle} – ${pickedSubj()}`
+          : c.f.AskMonth ? `${c.f.Title} – ${$("#awMonth").value}` : c.f.Title)
       + (isMidterm() && !periodTagged(c) ? " (Midterm)" : "");
     const ids = [...S.awSel];
     // Duplicate check across all teachers: same bobae, same award this semester (ignoring the "(Midterm)" tag).
     const base = (n) => lc(n).replace(/\s*\(midterm\)\s*$/, "");
     const dupes = ids.map((id) => [id, S.awards.find((a) => a.f.StudentID === id && base(a.f.AwardName) === base(awardName))]).filter(([, a]) => a);
     if (dupes.length && !confirm(`Already given this semester:\n${dupes.slice(0, 8).map(([id, a]) => `• ${studentById(id)?.f.CalledName || id}: "${a.f.AwardName}" by ${a.by === S.me ? "you" : a.byName || a.f.AwardedBy}`).join("\n")}${dupes.length > 8 ? "\n…" : ""}\n\nGive it again anyway?`)) return;
-    if (isSubjectTeacherAward(c)) {
-      const mine = myTeacherAwards();
+    if (isCustomTeacherAward(c)) {
+      const mine = myCustomTeacherAwards();
       if (mine.length + ids.length > 1) {
         if (!isAdmin() && !isPrincipal()) {
           return flash("warn", mine.length
-            ? `Only 1 Subject Teacher Award is allowed per semester per teacher. You already gave "${mine[0].f.AwardName}" to ${mine[0].f.FullName || mine[0].f.StudentID} — delete it below first to change your choice.`
-            : "Only 1 Subject Teacher Award is allowed per semester per teacher. Please select 1 bobae only.");
+            ? `Only 1 personal Teacher Award (custom title) is allowed per semester per teacher. You already gave "${mine[0].f.AwardName}" to ${mine[0].f.FullName || mine[0].f.StudentID} — delete it below first to change your choice.`
+            : "Only 1 personal Teacher Award (custom title) is allowed per semester per teacher. Please select 1 bobae only.");
         }
-        if (!confirm(`Each teacher gives only ONE Subject Teacher Award per semester. You have already given ${mine.length} this semester. Save anyway (admin override)?`)) return;
+        if (!confirm(`Each teacher gives only ONE personal Teacher Award (custom title) per semester. You have already given ${mine.length} this semester. Save anyway (admin override)?`)) return;
       }
     }
     $("#awSave").disabled = true; $("#awSave").textContent = "Saving…";
@@ -1897,9 +1961,14 @@ function viewExport(main) {
     </div>
     <div class="card">
       <h3>Attendance sheet</h3>
-      <p class="small muted" style="margin-top:0">One Excel file for all bobaes (from the attendance system). It's used for every grade you generate in this session, and isn't saved anywhere.</p>
-      <div class="row"><label style="max-width:360px"><span>Attendance file</span><input type="file" id="attFile" accept=".xlsx,.xls,.csv"></label>
-        ${S.attendance ? `<button class="btn small" id="attClear">Remove</button>` : ""}<button class="btn small" id="reload">↻ Reload latest marks and awards</button></div>
+      <p class="small muted" style="margin-top:0">Download the live attendance template (pre-filled with current grades and Student IDs) for co-advisors to complete, then upload the filled file here. It's used for every grade you generate in this session.</p>
+      <div class="row" style="align-items:flex-end;gap:10px;flex-wrap:wrap">
+        <label style="max-width:340px"><span>Upload filled attendance file</span><input type="file" id="attFile" accept=".xlsx,.xls,.csv"></label>
+        <label style="max-width:140px"><span>School days (optional)</span><input type="number" id="attDays" min="1" max="365" placeholder="e.g. 90" value="${esc(S.attDays || "")}"></label>
+        <button type="button" class="btn small" id="attTpl">Download attendance template (.xlsx)</button>
+        ${S.attendance ? `<button type="button" class="btn small" id="attClear">Remove</button>` : ""}
+        <button type="button" class="btn small" id="reload">↻ Reload latest marks and awards</button>
+      </div>
     </div>
     <div class="table-wrap"><table>
       <thead><tr><th>Grade</th><th class="num">Bobaes</th><th>Marks</th><th class="num">Advisor comments</th><th>Awards</th><th>Status</th><th></th></tr></thead>
@@ -1934,6 +2003,43 @@ function viewExport(main) {
     </details>
     <p class="small muted">"Ready" means every subject is submitted, no marks are blank, every bobae has an advisor comment, and no subject is entered twice. At Final, print a grade's report cards once the Principal has given the go-ahead (Principal review tab). You can still generate a check copy before that.</p>`;
   $("#reload").onclick = async () => { $("#reload").textContent = "Loading…"; await loadAll(); render(); flash("ok", "Up to date."); };
+  const attDaysEl = $("#attDays");
+  if (attDaysEl) attDaysEl.oninput = () => { S.attDays = attDaysEl.value.trim(); };
+  $("#attTpl").onclick = async () => {
+    try {
+      await loadXlsx();
+      const daysVal = (attDaysEl && attDaysEl.value.trim()) ? Number(attDaysEl.value.trim()) : "";
+      const tplRows = [];
+      for (const g of grades) {
+        const list = rosterFor(g).slice().sort((a, b) => (a.f.FullName || "").localeCompare(b.f.FullName || ""));
+        for (const s of list) {
+          tplRows.push({
+            "Grade": g,
+            "Student_ID": s.f.Title || "",
+            "Full Name": s.f.FullName || "",
+            "Called Name": s.f.CalledName || "",
+            "Total School Days": Number.isFinite(daysVal) && daysVal > 0 ? daysVal : "",
+            "Days Present": "",
+            "Authorized Absences": "",
+            "Unauthorized Absences": "",
+            "Days Tardy": "",
+          });
+        }
+      }
+      if (!tplRows.length) return flash("warn", "No active bobaes found to include in the template.");
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(tplRows);
+      ws["!cols"] = [
+        { wch: 8 }, { wch: 14 }, { wch: 26 }, { wch: 16 },
+        { wch: 18 }, { wch: 14 }, { wch: 20 }, { wch: 22 }, { wch: 12 },
+      ];
+      XLSX.utils.book_append_sheet(wb, ws, "Attendance");
+      XLSX.writeFile(wb, `WZFS_Attendance_Template_${tag}.xlsx`, { compression: true });
+      flash("ok", `Downloaded live attendance template for ${tplRows.length} active bobaes (${grades.length} grades).`);
+    } catch (err) {
+      flash("error", "Couldn't generate attendance template: " + (err && err.message ? err.message : err));
+    }
+  };
   $("#attFile").onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try { const wb = await readSheet(f); S.attendance = { name: f.name, rows: XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" }) }; render(); flash("ok", `Attendance added: ${S.attendance.rows.length} rows.`); }

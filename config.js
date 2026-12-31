@@ -359,7 +359,7 @@ window.APP_CONFIG = {
     "Certificate of Distinction": "For the Top Student Award only - highest average in the class, above 90%.",
     "Certificate of Recognition": "The normal certificate. For behaviour, effort, roles, monthly awards, and competition placements. Examples: Green Cards, Core Value Award, Excellent Behaviour, class officers.",
     "Certificate of Participation": "For taking part in an event, without a placement. Example: UNESCO Fair.",
-    "Teacher Award": "For awards a teacher chooses for one student. Examples: Best in English, Most Improved in Maths, Most Behaved.",
+    "Teacher Award": "For Subject Teacher Awards per class (Best in, Most Improved, High Achievement — multiple students and classes allowed) or a teacher's 1-per-semester personal Teacher Award (e.g. Good Samaritan).",
     "External Award": "For awards decided by an outside organization. Example: the Korean Consulate award at graduation.",
     "Service Points": "Not a certificate. Points print in the service section of the report card. Examples: ZIP Magazine, Student Council officers.",
   },

@@ -1064,6 +1064,7 @@ function saRenderDirectory(body, rootMain) {
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <button type="button" class="btn small" id="saToggleRecent">${SA.showRecent ? "Hide recent changes" : "Recent master changes"}</button>
           ${saIsDirect() ? `<button type="button" class="btn small" id="saToggleImport">${SA.showImportPanel ? "Hide Korean & Transport import" : "Korean & Transport (.xlsx)"}</button>` : ""}
+          ${saIsDirect() ? `<button type="button" class="btn small" id="saExportM365" title="Download Microsoft 365 Admin Center bulk-add users CSV for the shown bobaes">Export M365 (.csv)</button>` : ""}
           <button type="button" class="btn small" id="saExportRoster">Export Excel (.xlsx)</button>
           <button type="button" class="btn small primary" id="saGoAdd">+ Add Bobae</button>
         </div>
@@ -1163,6 +1164,8 @@ function saRenderDirectory(body, rootMain) {
 
   $("#saGoAdd", body).onclick = () => { SA.subTab = "add"; viewStudentAdmin(rootMain); };
   $("#saExportRoster", body).onclick = () => saExportDirectoryExcel(filtered);
+  const m365Btn = $("#saExportM365", body);
+  if (m365Btn) m365Btn.onclick = () => saExportM365Csv(filtered, SA.grade !== "ALL" ? SA.grade : "");
   $("#saToggleRecent", body).onclick = async () => {
     SA.showRecent = !SA.showRecent;
     saRenderDirectory(body, rootMain);
@@ -1614,7 +1617,10 @@ function saEditorCardHtml(item) {
             ID: <code>${esc(f.Title)}</code> · ${esc(f.Grade || "—")} · Last updated ${esc(saFormatStamp(item.modified))}
           </p>
         </div>
-        <button type="button" class="btn small" id="saCloseEdit">Close</button>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          ${direct ? `<button type="button" class="btn small" id="saEditExportM365" title="Download Microsoft 365 Admin Center CSV for this bobae">Export M365 (.csv)</button>` : ""}
+          <button type="button" class="btn small" id="saCloseEdit">Close</button>
+        </div>
       </div>
 
       <div class="sa-edit-grid">
@@ -1726,6 +1732,8 @@ function saBindEditorEvents(item, body, rootMain) {
     SA.unlockId = false;
     saRenderDirectory(body, rootMain);
   };
+  const editM365 = $("#saEditExportM365", body);
+  if (editM365) editM365.onclick = () => saExportM365Csv([item], item.f.Title || "");
 
   const unlockLink = $("#saUnlockIdLink", body);
   if (unlockLink) {
@@ -1917,6 +1925,105 @@ async function saExportDirectoryExcel(rows) {
   }
 }
 
+function saCsvCell(v) {
+  const s = String(v ?? "");
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function saSplitFirstLast(fullName) {
+  const parts = String(fullName || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return { first: "", last: "" };
+  if (parts.length === 1) return { first: parts[0], last: "" };
+  return { first: parts.slice(0, -1).join(" "), last: parts[parts.length - 1] };
+}
+
+function saGradYearFromStudent(f) {
+  const m = String(f.Title || "").match(/^WZFS(\d{2})/i);
+  if (m) return 2000 + Number(m[1]);
+  const gNum = Number(String(f.Grade || "").replace(/\D/g, ""));
+  if (gNum >= 1 && gNum <= 12) return saGraduationYear(f.Grade, P().academicYear);
+  return "";
+}
+
+function saExportM365Csv(rows, label) {
+  if (!rows || !rows.length) {
+    flash("warn", "No bobaes in the current view to export.");
+    return;
+  }
+  const headers = [
+    "Username",
+    "First name",
+    "Last name",
+    "Display name",
+    "Job title",
+    "Department",
+    "Office number",
+    "Office phone",
+    "Mobile phone",
+    "Fax",
+    "Alternate email address",
+    "Address",
+    "City",
+    "State or province",
+    "ZIP or postal code",
+    "Country or region",
+  ];
+  let autoCount = 0;
+  const lines = [headers.map(saCsvCell).join(",")];
+  for (const item of rows) {
+    const f = item.f || item;
+    let username = lc(f.Email || "").trim();
+    if (!username) {
+      const gy = saGradYearFromStudent(f);
+      username = saSuggestStudentEmail({
+        studentId: f.Title || "",
+        gradYY: gy ? String(gy).slice(-2) : "",
+        gradYear: gy,
+        fullName: f.FullName || "",
+        calledName: f.CalledName || "",
+      }, S.students);
+      if (username) autoCount++;
+    }
+    const { first, last } = saSplitFirstLast(f.FullName || f.CalledName || "");
+    const displayName = String(f.FullName || f.CalledName || f.Title || "").trim();
+    const dept = f.Grade || f.Department || "Student";
+    const row = [
+      username,
+      first,
+      last,
+      displayName,
+      "Student",
+      dept,
+      f.Title || "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "Weihai",
+      "Shandong",
+      "",
+      "China",
+    ];
+    lines.push(row.map(saCsvCell).join(","));
+  }
+  const csv = "\uFEFF" + lines.join("\r\n") + "\r\n";
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safeTag = String(label || "").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_|_$/g, "");
+  a.href = url;
+  a.download = `WZFS_M365_Users_${safeTag ? safeTag + "_" : ""}${stamp}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1000);
+  flash(
+    "ok",
+    `Downloaded M365 CSV for ${rows.length} bobae${rows.length === 1 ? "" : "s"}${autoCount ? ` (${autoCount} email${autoCount === 1 ? "" : "s"} auto-filled)` : ""}. Upload in Microsoft 365 Admin Center → Users → Active users → Add multiple users.`
+  );
+}
+
 // ════════════════════════════════════════════════════════════════
 // 2. ADD NEW BOBAE + AUTO WZFS ID & SCHOOL EMAIL GENERATOR
 // ════════════════════════════════════════════════════════════════
@@ -2045,6 +2152,18 @@ function saRenderAddForm(body, rootMain) {
           </div>
         </div>
       </div>
+
+      ${direct && SA.lastCreated ? `
+        <div class="notice ok" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+          <div>
+            <b>Created ${esc(SA.lastCreated.FullName)}</b> (<code>${esc(SA.lastCreated.Title)}</code> · ${esc(SA.lastCreated.Grade)})${SA.lastCreated.Email ? ` · <code>${esc(SA.lastCreated.Email)}</code>` : ""}
+          </div>
+          <div class="row" style="gap:8px">
+            <button type="button" class="btn small primary" id="saNewExportM365">Export M365 (.csv)</button>
+            <button type="button" class="btn small" id="saDismissCreated">Dismiss</button>
+          </div>
+        </div>
+      ` : ""}
 
       <form id="saAddForm">
         <div class="sa-form-grid">
@@ -2188,6 +2307,15 @@ function saRenderAddForm(body, rootMain) {
   }
   refreshAutoEmail();
 
+  const newM365Btn = $("#saNewExportM365", body);
+  if (newM365Btn && SA.lastCreated) {
+    newM365Btn.onclick = () => saExportM365Csv([{ f: SA.lastCreated }], SA.lastCreated.Title || "");
+  }
+  const dismissCreated = $("#saDismissCreated", body);
+  if (dismissCreated) {
+    dismissCreated.onclick = () => { SA.lastCreated = null; saRenderAddForm(body, rootMain); };
+  }
+
   $("#saAddProgram", body).onchange = (e) => {
     SA.addProgram = e.target.value;
     saRenderAddForm(body, rootMain);
@@ -2325,6 +2453,7 @@ function saRenderAddForm(body, rootMain) {
       SA.addPhotoPreview = "";
       SA.addManualId = false;
 
+      SA.lastCreated = { ...fields };
       flash("ok", `Added ${fields.FullName} (${finalId}) to ${fields.Grade}.${photoNote}`);
       saRenderAddForm(body, rootMain);
     } catch (err) {
