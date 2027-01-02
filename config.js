@@ -136,7 +136,7 @@ window.APP_CONFIG = {
   },
   // Categories that get the optional "one line for the certificate" box (for example a project name).
   // Matched by words inside the category name, not case-sensitive. Science Fair, Podcast, UNESCO Fair.
-  detailLineCategories: ["science fair", "podcast", "unesco"],
+  detailLineCategories: ["science fair", "podcast", "unesco", "sports"],
   // Printed certificates (Certificates tab → Print certificates), in the library's Canva house style:
   //   This · CERTIFICATE of <type> · <intro> · NAME · <lead> · AWARD · -LEVEL- · <after> · Semester, School Year · Conferred …
   // Templates are matched by award name first, then category, then "default". The level comes from the award name,

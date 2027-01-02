@@ -1564,6 +1564,34 @@ const SUBJECT_TEACHER_AWARDS = [
   { id: "__sta_high", prefix: "High Achievement in", label: "High Achievement in… (choose subject)", criteria: "Highest Final Exam score in your subject. Can be awarded per class and to multiple bobaes (e.g. ties or different class levels)." },
 ];
 const isSubjectTeacherCat = (cat) => /^subject\s+teacher\s+awards?$/i.test(String(cat || "").trim());
+const isSportsCat = (cat) => /\bsports?\b|\bathletics?\b|\bpe\s+awards?\b|^pe$/i.test(String(cat || "").trim());
+const isYoungLeadersCat = (cat) => /^young\s+leaders?(?:\s+(?:program|awards?))?$/i.test(String(cat || "").trim());
+const SPORTS_PLACES = ["1st Place", "2nd Place", "3rd Place", "Champion", "Runner-Up", "MVP"];
+const YOUNG_LEADERS_AWARDS = [
+  // I. Highest Distinction
+  { id: "__yl_01", title: "Exemplary Servant Leadership Award", group: "I. Highest Distinction", criteria: "Highest Distinction (YLP) — Reserved for one deserving Young Leader per academic year (min. 95/100 under Article XX) who consistently goes above and beyond assigned responsibilities and embodies all five S.E.R.V.E. principles through exceptional character, integrity, humility, discipline, initiative, holistic growth, and selfless service." },
+  // II. S.E.R.V.E. Values Awards
+  { id: "__yl_02", title: "Excellence in Self-Discipline Award", group: "II. S.E.R.V.E. Values", criteria: "S.E.R.V.E. Values — Demonstrates consistent self-control, punctuality, preparedness, responsibility, and accountability without constant supervision." },
+  { id: "__yl_03", title: "Exemplary Order and Conduct Award", group: "II. S.E.R.V.E. Values", criteria: "S.E.R.V.E. Values — Promotes cleanliness, organization, safety, and order through personal example." },
+  { id: "__yl_04", title: "Respect and Compassion Award", group: "II. S.E.R.V.E. Values", criteria: "S.E.R.V.E. Values — Treats everyone with dignity, fairness, empathy, kindness, and understanding." },
+  { id: "__yl_05", title: "Outstanding Initiative in Service Award", group: "II. S.E.R.V.E. Values", criteria: "S.E.R.V.E. Values — Recognizes genuine needs and offers safe, appropriate assistance willingly without waiting for instructions or seeking recognition." },
+  { id: "__yl_06", title: "Empowering Others Award", group: "II. S.E.R.V.E. Values", criteria: "S.E.R.V.E. Values — Encourages and supports fellow Bobaes in developing confidence, independence, and personal growth." },
+  // III. Holistic Development Awards
+  { id: "__yl_07", title: "Strength to Serve Award (Physical)", group: "III. Holistic Development", criteria: "Holistic Development — Demonstrates perseverance, preparedness, healthy habits, and responsible participation in safe, age-appropriate service." },
+  { id: "__yl_08", title: "Wisdom in Action Award (Mental)", group: "III. Holistic Development", criteria: "Holistic Development — Demonstrates sound judgment, problem-solving, critical thinking, emotional regulation, and thoughtful decisions." },
+  { id: "__yl_09", title: "Bridge Builder Award (Social)", group: "III. Holistic Development", criteria: "Holistic Development — Builds positive relationships, promotes unity and inclusion, and cooperates effectively with others." },
+  { id: "__yl_10", title: "Heart of a Servant Award (Spiritual)", group: "III. Holistic Development", criteria: "Holistic Development — Demonstrates humility, gratitude, integrity, forgiveness, compassion, and sincerity through observable conduct, respecting freedom of conscience." },
+  // IV. Special Recognition Awards
+  { id: "__yl_11", title: "Unsung Hero Award", group: "IV. Special Recognition", criteria: "Special Recognition — Faithfully serves behind the scenes without seeking praise or attention." },
+  { id: "__yl_12", title: "Pillar of Integrity Award", group: "IV. Special Recognition", criteria: "Special Recognition — Consistently chooses what is right, even when it is difficult or unnoticed." },
+  { id: "__yl_13", title: "Dependable Leader Award", group: "IV. Special Recognition", criteria: "Special Recognition — Fulfills responsibilities consistently, independently, and with accountability." },
+  { id: "__yl_14", title: "Courage of Character Award", group: "IV. Special Recognition", criteria: "Special Recognition — Shows moral courage and responds respectfully to challenges while standing for what is right." },
+  { id: "__yl_15", title: "Spirit of Perseverance Award", group: "IV. Special Recognition", criteria: "Special Recognition — Demonstrates resilience, determination, and continued commitment despite setbacks." },
+  { id: "__yl_16", title: "Most Transformative Growth Award", group: "IV. Special Recognition", criteria: "Special Recognition — Shows significant personal improvement in discipline, maturity, character, and servant leadership." },
+  { id: "__yl_17", title: "Excellence in Teamwork Award", group: "IV. Special Recognition", criteria: "Special Recognition — Prioritizes collective success, cooperates responsibly, and supports fellow Young Leaders." },
+  { id: "__yl_18", title: "Outstanding Community Impact Award", group: "IV. Special Recognition", criteria: "Special Recognition — Makes a meaningful, observable contribution to the welfare of the school or wider community." },
+  { id: "__yl_19", title: "Faithful Service Award", group: "IV. Special Recognition", criteria: "Special Recognition — Demonstrates sustained dedication and consistency in ordinary and assigned service responsibilities." },
+];
 // Categories offered: every grade sees them all (teachers choose); at Midterm only the midterm ones
 // (config midtermAwardCategories: Honours & High Honours). Restricted categories only for their givers.
 function awardCategoriesFor() {
@@ -1572,6 +1600,10 @@ function awardCategoriesFor() {
   if (!mid && !cats.some(isSubjectTeacherCat)) {
     const existingStaCat = (S.catalogueAll || []).map((c) => c.f.Category).find(isSubjectTeacherCat);
     cats.push(existingStaCat || "Subject Teacher Award");
+  }
+  if (!mid && !cats.some(isYoungLeadersCat)) {
+    const existingYlCat = (S.catalogueAll || []).map((c) => c.f.Category).find(isYoungLeadersCat);
+    cats.push(existingYlCat || "Young Leaders");
   }
   return cats.filter((c) => (!mid || mid.includes(lc(c))) && mayGiveCat(c));
 }
@@ -1585,9 +1617,31 @@ function awardOptions(cat, selectedId) {
   if (isSubjectTeacherCat(cat)) {
     return `<option value="">Choose…</option>` + SUBJECT_TEACHER_AWARDS.map((a) => `<option value="${esc(a.id)}" ${a.id === selectedId ? "selected" : ""}>${esc(a.label)} · All year</option>`).join("");
   }
+  if (isYoungLeadersCat(cat)) {
+    const existing = S.catalogue.filter((c) => isYoungLeadersCat(c.f.Category) && !wrongPeriod(c));
+    const existingByTitle = new Map(existing.map((c) => [lc(c.f.Title), c]));
+    const groups = [...new Set(YOUNG_LEADERS_AWARDS.map((a) => a.group))];
+    const usedIds = new Set();
+    const groupedHtml = groups.map((grp) => {
+      const opts = YOUNG_LEADERS_AWARDS.filter((a) => a.group === grp).map((a) => {
+        const live = existingByTitle.get(lc(a.title));
+        const val = live ? live.id : a.id;
+        if (live) usedIds.add(live.id);
+        return `<option value="${esc(val)}" ${val === selectedId ? "selected" : ""}>${esc(a.title)} · All year</option>`;
+      }).join("");
+      return `<optgroup label="${esc(grp)}">${opts}</optgroup>`;
+    }).join("");
+    const extra = existing.filter((c) => !usedIds.has(c.id))
+      .sort((a, b) => (a.f.Title || "").localeCompare(b.f.Title || ""))
+      .map((c) => `<option value="${esc(c.id)}" ${c.id === selectedId ? "selected" : ""}>${esc(c.f.Title)} · ${seasonLabel(c.f.Season)}</option>`).join("");
+    return `<option value="">Choose…</option>${groupedHtml}${extra ? `<optgroup label="Other Young Leaders">${extra}</optgroup>` : ""}`;
+  }
   const rank = (c) => (c.f.Season === P().semester ? 0 : !c.f.Season || c.f.Season === "Both" ? 1 : 2);   // this semester's first
   const list = S.catalogue.filter((c) => c.f.Category === cat && !wrongPeriod(c)).sort((a, b) => rank(a) - rank(b) || (a.f.Title || "").localeCompare(b.f.Title || ""));
-  return `<option value="">Choose…</option>` + list.map((c) => `<option value="${esc(c.id)}" ${c.id === selectedId ? "selected" : ""}>${esc(c.f.Title)}${isGeneralTA(c) ? " (choose subject)" : ""} · ${seasonLabel(c.f.Season)}${advisorOnly(c) ? " · advisors only" : ""}</option>`).join("");
+  const sportsOpt = isSportsCat(cat)
+    ? `<option value="__sports_tournament" ${selectedId === "__sports_tournament" ? "selected" : ""}>External Tournament Award (tournament + place / sportsmanship) · All year</option>`
+    : "";
+  return `<option value="">Choose…</option>${sportsOpt}` + list.map((c) => `<option value="${esc(c.id)}" ${c.id === selectedId ? "selected" : ""}>${esc(c.f.Title)}${isGeneralTA(c) ? " (choose subject)" : ""} · ${seasonLabel(c.f.Season)}${advisorOnly(c) ? " · advisors only" : ""}</option>`).join("");
 }
 function viewAwards(main) {
   const F = S.awForm;
@@ -1635,7 +1689,19 @@ function viewAwards(main) {
         <label><span>Category</span><select id="awCat"><option value="">Choose…</option>${cats.map((c) => `<option ${c === F.cat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
         <label style="margin-top:8px"><span>Award <span class="muted">(labelled Fall, Spring or All year)</span></span><select id="awName" ${F.cat ? "" : "disabled"}>${awardOptions(F.cat, F.id)}</select></label>
         <div id="awCriteria" class="small" style="margin-top:6px"></div>
-        <label style="margin-top:8px" id="awTitleWrap" hidden><span>Award title for your subject, in your own words (e.g. ICT: Coding Champion)</span><input id="awTitle" maxlength="120" value="${esc(F.title || "")}"></label>
+        <label style="margin-top:8px" id="awTitleWrap" hidden><span id="awTitleLabel">Award title for your subject, in your own words (e.g. ICT: Coding Champion)</span><input id="awTitle" maxlength="120" value="${esc(F.title || "")}"></label>
+        <div id="awSportsWrap" hidden style="margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2)">
+          <label><span>External tournament name</span><select id="awTourney"></select></label>
+          <label id="awTourneyNewWrap" hidden style="margin-top:6px"><span>Add new tournament name</span><input id="awTourneyNew" maxlength="100" placeholder="e.g. QISN Basketball Tournament, Qingdao Volleyball Cup" value="${esc(F.tourneyNew || "")}"></label>
+          <label style="margin-top:8px"><span>Place / result <span class="muted">(optional — can be changed anytime)</span></span><select id="awPlace">
+            <option value="" ${!F.place ? "selected" : ""}>No place (tournament title only)</option>
+            ${SPORTS_PLACES.map((pl) => `<option value="${esc(pl)}" ${F.place === pl ? "selected" : ""}>${esc(pl)}</option>`).join("")}
+            <option value="__other__" ${F.place === "__other__" ? "selected" : ""}>Other place / distinction (type below)…</option>
+          </select></label>
+          <label id="awPlaceOtherWrap" hidden style="margin-top:6px"><span>Type place or distinction</span><input id="awPlaceOther" maxlength="40" placeholder="e.g. 4th Place, Best Defender, Finalist" value="${esc(F.placeOther || "")}"></label>
+          <label class="small" style="margin-top:8px"><input type="checkbox" id="awSportsmanship" ${F.sportsmanship ? "checked" : ""}> Add <b>Sportsmanship Award</b> for this tournament</label>
+          <p class="small muted" id="awSportsPreview" style="margin:6px 0 0"></p>
+        </div>
         <div id="awSubjWrap" hidden style="margin-top:8px">
           <label><span id="awSubjLabel">Subject / area</span><select id="awSubj"></select></label>
           <label id="awSubjOtherWrap" hidden style="margin-top:6px"><span>Type subject or area</span><input id="awSubjOther" maxlength="60" placeholder="e.g. Art, Chinese, Robotics" value="${esc(F.subjOther || "")}"></label>
@@ -1655,10 +1721,10 @@ function viewAwards(main) {
     <div class="table-wrap" style="margin-top:8px"><table>
       <thead><tr><th>Bobae</th><th>ID</th><th>Grade</th><th>Award</th><th>Type</th><th>Points</th><th>Date</th><th>Given by</th><th></th></tr></thead>
       <tbody>${visible.sort((a, b) => (b.f.AwardDate || "").localeCompare(a.f.AwardDate || "")).map((a) => `
-        <tr><td>${esc(a.f.FullName)}</td><td class="small">${esc(a.f.StudentID)}</td><td>${esc(a.f.Grade)}</td><td>${esc(a.f.AwardName)}${a.f.Detail ? `<div class="small muted">${esc(a.f.Detail)}</div>` : ""}<div class="small muted">${esc(a.f.Category)}${a.f.NoPrint ? " · already prepared" : ""}</div></td>
+        <tr><td>${esc(a.f.FullName)}</td><td class="small">${esc(a.f.StudentID)}</td><td>${esc(a.f.Grade)}</td><td data-aw-cell="${a.id}">${esc(a.f.AwardName)}${a.f.Detail ? `<div class="small muted">${esc(a.f.Detail)}</div>` : ""}<div class="small muted">${esc(a.f.Category)}${a.f.NoPrint ? " · already prepared" : ""}</div></td>
         <td class="small">${esc(a.f.CertificateType)}</td><td>${esc(a.f.Points || "")}</td><td class="small">${esc((a.f.AwardDate || "").slice(0, 10))}</td>
         <td class="small">${a.by === S.me ? "You" : esc(a.byName || a.f.AwardedBy || "")}</td>
-        <td>${a.by === S.me || isAdmin() ? `<button class="btn small danger" data-del="${a.id}">Delete</button>` : ""}</td></tr>`).join("")}
+        <td class="nowrap">${a.by === S.me || isAdmin() ? `${isSportsCat(a.f.Category) ? `<button class="btn small" data-edit-aw="${a.id}" style="margin-right:4px">Edit</button>` : ""}<button class="btn small danger" data-del="${a.id}">Delete</button>` : ""}</td></tr>`).join("")}
         ${!visible.length ? `<tr><td colspan="9" class="muted">None yet.</td></tr>` : ""}
       </tbody></table></div>`;
   const current = () => {
@@ -1674,6 +1740,36 @@ function viewAwards(main) {
           CertificateType: "Teacher Award",
           Season: "Both",
           Criteria: sta.criteria,
+          Active: true,
+        },
+      };
+    }
+    if (val === "__sports_tournament") {
+      return {
+        id: "__sports_tournament",
+        _sports: true,
+        f: {
+          Title: "External Tournament Award",
+          Category: $("#awCat").value || "Sports",
+          CertificateType: "Certificate of Recognition",
+          Season: "Both",
+          Criteria: "For external sports tournaments outside school. Pick an existing tournament or add a new tournament name, select the place (or leave blank), and optionally add the Sportsmanship Award.",
+          CustomTitle: false,
+          Active: true,
+        },
+      };
+    }
+    const yl = YOUNG_LEADERS_AWARDS.find((a) => a.id === val);
+    if (yl) {
+      return {
+        id: yl.id,
+        _yl: yl,
+        f: {
+          Title: yl.title,
+          Category: $("#awCat").value || "Young Leaders",
+          CertificateType: "Certificate of Recognition",
+          Season: "Both",
+          Criteria: yl.criteria,
           Active: true,
         },
       };
@@ -1718,13 +1814,47 @@ function viewAwards(main) {
   };
   renderSubjOptions(F.subj || "");
   const pickedSubj = () => (subjSel.value === "__other__" ? $("#awSubjOther").value.replace(/\s+/g, " ").trim() : subjSel.value);
+  // Collect known external tournament names from existing Sports catalogue items + Sports awards already saved this semester.
+  const cleanTourneyBase = (raw) => String(raw || "")
+    .replace(/\s*\((?:midterm|finals?|1st\s*place|2nd\s*place|3rd\s*place|champion|runner[- ]?up|mvp|sportsmanship(?:\s+award)?)\)\s*$/ig, "")
+    .replace(/\s*[–—-]\s*(?:1st\s*place|2nd\s*place|3rd\s*place|\d+(?:st|nd|rd|th)\s*place|champion|runner[- ]?up|mvp|sportsmanship(?:\s+award)?)\s*$/ig, "")
+    .replace(/\s+/g, " ").trim();
+  const knownTournaments = (() => {
+    const map = new Map();
+    const addT = (s) => {
+      const clean = cleanTourneyBase(s);
+      if (!clean || /^sportsmanship(?:\s+award)?$/i.test(clean) || /^external\s+tournament/i.test(clean)) return;
+      if (!map.has(lc(clean))) map.set(lc(clean), clean);
+    };
+    (S.catalogue || []).filter((c) => isSportsCat(c.f.Category)).forEach((c) => addT(c.f.Title));
+    (S.awards || []).filter((a) => isSportsCat(a.f.Category)).forEach((a) => addT(a.f.AwardName));
+    return [...map.values()].sort((a, b) => a.localeCompare(b));
+  })();
+  const tourneySel = $("#awTourney");
+  const initTourney = F.tourney && (F.tourney === "__new__" || knownTournaments.includes(F.tourney))
+    ? F.tourney
+    : (knownTournaments.length ? "" : "__new__");
+  tourneySel.innerHTML = `<option value="">Choose tournament…</option>${knownTournaments.map((t) => `<option value="${esc(t)}" ${t === initTourney ? "selected" : ""}>${esc(t)}</option>`).join("")}<option value="__new__" ${initTourney === "__new__" ? "selected" : ""}>+ Add new tournament…</option>`;
+  const pickedTourney = () => (tourneySel.value === "__new__" ? $("#awTourneyNew").value.replace(/\s+/g, " ").trim() : tourneySel.value);
+  const pickedPlace = () => ($("#awPlace").value === "__other__" ? $("#awPlaceOther").value.replace(/\s+/g, " ").trim() : $("#awPlace").value);
+  const buildSportsAwardNames = () => {
+    const t = pickedTourney();
+    if (!t) return [];
+    const pl = pickedPlace();
+    const sp = Boolean($("#awSportsmanship").checked);
+    const out = [];
+    if (pl) out.push(`${t} – ${pl}`);
+    if (sp) out.push(`${t} – Sportsmanship Award`);
+    if (!out.length) out.push(t);
+    return out;
+  };
   // Subject Teacher Awards (Best in / Most Improved / High Achievement) have no per-teacher cap:
   // teachers can award all three per class/grade and to multiple bobaes (e.g. ties or class levels).
   // Only the personal custom-title Teacher Award (CustomTitle = Yes, e.g. Good Samaritan) is 1 per semester per teacher.
-  const isCustomTeacherAward = (c) => Boolean(c && !c._sta && c.f.CustomTitle && c.f.CertificateType !== "Service Points");
+  const isCustomTeacherAward = (c) => Boolean(c && !c._sta && !c._sports && !isSportsCat(c.f.Category) && c.f.CustomTitle && c.f.CertificateType !== "Service Points");
   const myCustomTeacherAwards = () => S.awards.filter((a) => {
     if (a.by !== S.me || a.f.CertificateType === "Service Points") return false;
-    if (isSubjectTeacherCat(a.f.Category) || /^(?:best\s+in|most\s+improved|high\s+achiev(?:e)?ment)\b/i.test(a.f.AwardName || "")) return false;
+    if (isSubjectTeacherCat(a.f.Category) || isSportsCat(a.f.Category) || /^(?:best\s+in|most\s+improved|high\s+achiev(?:e)?ment)\b/i.test(a.f.AwardName || "")) return false;
     const catMatch = S.catalogue.some((x) => x.f.Category === a.f.Category && x.f.CustomTitle && x.f.CertificateType !== "Service Points");
     return catMatch && !S.catalogue.some((x) => x.f.Title === a.f.AwardName && !x.f.CustomTitle);
   });
@@ -1733,6 +1863,26 @@ function viewAwards(main) {
     const names = [...S.awSel].map((id) => studentById(id)?.f.CalledName || id);
     $("#awSelText").textContent = n ? `${n} selected: ${names.slice(0, 6).join(", ")}${n > 6 ? "…" : ""}` : "No bobaes selected yet.";
     $("#awTitleWrap").hidden = !(c && c.f.CustomTitle);
+    const tl = $("#awTitleLabel");
+    if (tl) tl.textContent = "Award title for your subject, in your own words (e.g. ICT: Coding Champion)";
+    const ti = $("#awTitle");
+    if (ti) ti.placeholder = "";
+    const isSportsBuilder = Boolean(c && c._sports);
+    $("#awSportsWrap").hidden = !isSportsBuilder;
+    $("#awTourneyNewWrap").hidden = !(isSportsBuilder && tourneySel.value === "__new__");
+    $("#awPlaceOtherWrap").hidden = !(isSportsBuilder && $("#awPlace").value === "__other__");
+    const spv = $("#awSportsPreview");
+    if (spv) {
+      if (!isSportsBuilder) spv.textContent = "";
+      else {
+        const spNames = buildSportsAwardNames();
+        spv.textContent = !spNames.length
+          ? "Pick a tournament above or choose “+ Add new tournament…”."
+          : spNames.length === 1
+            ? `Prints on report card & certificate as: ${spNames[0]}`
+            : `Will save 2 awards per bobae: (1) ${spNames[0]}  &  (2) ${spNames[1]}`;
+      }
+    }
     const needSubj = askSubject(c);
     $("#awSubjWrap").hidden = !needSubj;
     const sl = $("#awSubjLabel");
@@ -1760,12 +1910,15 @@ function viewAwards(main) {
       + (blocked.length ? notice("warn", `<b>Advisors only.</b> Only the ${blocked.map(esc).join(" / ")} advisor or co-advisor can give this award. Please pass the name to them.`)
         : advisorOnly(c) ? `<p class="small muted">Advisors only: you're the advisor for this grade.</p>` : "")
       + ctaWarn;
-    const ready = n && c && !blocked.length && !ctaBlocked && (!c.f.CustomTitle || $("#awTitle").value.trim()) && (!needSubj || pickedSubj()) && (!isPoints || $("#awPoints").value.trim());
+    const sportsReady = !isSportsBuilder || (pickedTourney() && ($("#awPlace").value !== "__other__" || pickedPlace()));
+    const ready = n && c && !blocked.length && !ctaBlocked && sportsReady && (!c.f.CustomTitle || $("#awTitle").value.trim()) && (!needSubj || pickedSubj()) && (!isPoints || $("#awPoints").value.trim());
     $("#awSave").disabled = !ready;
   };
   const remember = () => Object.assign(S.awForm, { cat: $("#awCat").value, id: $("#awName").value, type: $("#awType").value, points: $("#awPoints").value,
-    date: $("#awDate").value, month: $("#awMonth").value, title: $("#awTitle").value, subj: $("#awSubj").value, subjOther: $("#awSubjOther").value, detail: $("#awDetail").value, noPrint: $("#awNoPrint").checked });
-  ["#awType", "#awPoints", "#awDate", "#awMonth", "#awTitle", "#awSubj", "#awSubjOther", "#awDetail", "#awNoPrint"].forEach((s) => ($(s).oninput = $(s).onchange = () => { remember(); updSel(); }));
+    date: $("#awDate").value, month: $("#awMonth").value, title: $("#awTitle").value, subj: $("#awSubj").value, subjOther: $("#awSubjOther").value,
+    tourney: $("#awTourney").value, tourneyNew: $("#awTourneyNew").value, place: $("#awPlace").value, placeOther: $("#awPlaceOther").value, sportsmanship: $("#awSportsmanship").checked,
+    detail: $("#awDetail").value, noPrint: $("#awNoPrint").checked });
+  ["#awType", "#awPoints", "#awDate", "#awMonth", "#awTitle", "#awSubj", "#awSubjOther", "#awTourney", "#awTourneyNew", "#awPlace", "#awPlaceOther", "#awSportsmanship", "#awDetail", "#awNoPrint"].forEach((s) => ($(s).oninput = $(s).onchange = () => { remember(); updSel(); }));
   $("#awGrade").onchange = (e) => { S.awGrade = e.target.value; S.awSel.clear(); render(); };
   const search = $("#awSearch");
   search.oninput = () => { S.awSearch = search.value; const pos = search.selectionStart; render(); const s2 = $("#awSearch"); s2.focus(); s2.setSelectionRange(pos, pos); };
@@ -1776,8 +1929,12 @@ function viewAwards(main) {
   const cat = $("#awCat"), nm = $("#awName"), ty = $("#awType");
   cat.onchange = () => {
     nm.disabled = !cat.value;
-    nm.innerHTML = awardOptions(cat.value, "");
+    const defaultId = isSportsCat(cat.value) ? "__sports_tournament" : "";
+    nm.innerHTML = awardOptions(cat.value, defaultId);
+    if (defaultId) nm.value = defaultId;
     if (isSubjectTeacherCat(cat.value) && P().certificateTypes.includes("Teacher Award")) ty.value = "Teacher Award";
+    if (isYoungLeadersCat(cat.value) && P().certificateTypes.includes("Certificate of Recognition")) ty.value = "Certificate of Recognition";
+    if (isSportsCat(cat.value) && P().certificateTypes.includes("Certificate of Recognition")) ty.value = "Certificate of Recognition";
     remember(); updSel();
   };
   nm.onchange = () => {
@@ -1790,21 +1947,31 @@ function viewAwards(main) {
     const c = current(); if (!c) return;
     if ([...S.awSel].some((id) => !mayGive(c, studentById(id)?.f.Grade))) return flash("warn", "This award can only be given by the bobae's advisor, co-advisor, or division head.");
     if (!mayGiveCat(c.f.Category)) return flash("warn", `${c.f.Category} can only be given by ${catGivers(c.f.Category).map(nameOf).join(", ")}.`);
-    // What prints on the report card: "Best in / Most Improved in / High Achievement in Subject", teacher's own title, "Teacher Assistant – Subject", "Award – Month", or the catalogue name.
+    // What prints on the report card: sports tournament (+ place / sportsmanship), "Best in / Most Improved in / High Achievement in Subject", teacher's own title, "Teacher Assistant – Subject", "Award – Month", or the catalogue name.
     // Midterm awards are marked "(Midterm)" so they're told apart from the Final ones (unless the name already says so).
     const cleanBaseTitle = String(c.f.Title || "").replace(/\s*\((?:subject|general|all subjects?)\)\s*$/i, "").trim();
-    const awardName = (c._sta
-      ? `${c._sta.prefix} ${pickedSubj()}`
-      : c.f.CustomTitle
-        ? $("#awTitle").value.replace(/\s+/g, " ").trim()
-        : askSubject(c)
-          ? `${cleanBaseTitle} – ${pickedSubj()}`
-          : c.f.AskMonth ? `${c.f.Title} – ${$("#awMonth").value}` : c.f.Title)
-      + (isMidterm() && !periodTagged(c) ? " (Midterm)" : "");
+    const midSuffix = isMidterm() && !periodTagged(c) ? " (Midterm)" : "";
+    const awardNames = c._sports
+      ? buildSportsAwardNames().map((n) => n + midSuffix)
+      : [(c._sta
+        ? `${c._sta.prefix} ${pickedSubj()}`
+        : c.f.CustomTitle
+          ? $("#awTitle").value.replace(/\s+/g, " ").trim()
+          : askSubject(c)
+            ? `${cleanBaseTitle} – ${pickedSubj()}`
+            : c.f.AskMonth ? `${c.f.Title} – ${$("#awMonth").value}` : c.f.Title) + midSuffix];
+    if (!awardNames.length) return;
+    const awardName = awardNames.join(" & ");
     const ids = [...S.awSel];
     // Duplicate check across all teachers: same bobae, same award this semester (ignoring the "(Midterm)" tag).
     const base = (n) => lc(n).replace(/\s*\(midterm\)\s*$/, "");
-    const dupes = ids.map((id) => [id, S.awards.find((a) => a.f.StudentID === id && base(a.f.AwardName) === base(awardName))]).filter(([, a]) => a);
+    const dupes = [];
+    for (const id of ids) {
+      for (const aw of awardNames) {
+        const hit = S.awards.find((a) => a.f.StudentID === id && base(a.f.AwardName) === base(aw));
+        if (hit) dupes.push([id, hit]);
+      }
+    }
     if (dupes.length && !confirm(`Already given this semester:\n${dupes.slice(0, 8).map(([id, a]) => `• ${studentById(id)?.f.CalledName || id}: "${a.f.AwardName}" by ${a.by === S.me ? "you" : a.byName || a.f.AwardedBy}`).join("\n")}${dupes.length > 8 ? "\n…" : ""}\n\nGive it again anyway?`)) return;
     if (isCustomTeacherAward(c)) {
       const mine = myCustomTeacherAwards();
@@ -1821,16 +1988,26 @@ function viewAwards(main) {
     try {
       const url = itemsUrl(L.awards), points = $("#awPoints").value.trim(), date = $("#awDate").value;
       const validIds = ids.filter((id) => studentById(id));
-      const res = await batch(validIds.map((id) => { const s = studentById(id).f; return { method: "POST", url, body: { fields: {
-        Title: id, StudentID: id, FullName: s.FullName, CalledName: s.CalledName || "", Grade: s.Grade,
-        Category: c.f.Category, AwardName: awardName, CertificateType: ty.value, Points: points,
-        ...term(), AwardDate: date ? date + "T00:00:00Z" : null, AwardedBy: S.meName,
-        Detail: $("#awDetail").value.replace(/\s+/g, " ").trim(), NoPrint: !!$("#awNoPrint").checked, Printed: false } } }; }));
+      const savedTourney = c._sports ? pickedTourney() : "";
+      const requests = [];
+      for (const id of validIds) {
+        const s = studentById(id).f;
+        for (const aw of awardNames) {
+          requests.push({ method: "POST", url, body: { fields: {
+            Title: id, StudentID: id, FullName: s.FullName, CalledName: s.CalledName || "", Grade: s.Grade,
+            Category: c.f.Category, AwardName: aw, CertificateType: ty.value, Points: points,
+            ...term(), AwardDate: date ? date + "T00:00:00Z" : null, AwardedBy: S.meName,
+            Detail: $("#awDetail").value.replace(/\s+/g, " ").trim(), NoPrint: !!$("#awNoPrint").checked, Printed: false } } });
+        }
+      }
+      const res = await batch(requests);
       const bad = batchFailures(res);
       const savedNames = validIds.map((id) => { const s = studentById(id)?.f; return s ? `${s.FullName}${s.CalledName ? ` (${s.CalledName})` : ""} [${s.Grade}]` : id; });
       const isGreenCard = /\bgreen\s*card/i.test(c.f.Category || "") || /\bgreen\s*card/i.test(awardName);
       await loadAwards();
-      S.awSel.clear(); S.awForm.title = ""; S.awForm.points = ""; S.awForm.detail = ""; S.awForm.noPrint = false; render();
+      S.awSel.clear(); S.awForm.title = ""; S.awForm.points = ""; S.awForm.detail = ""; S.awForm.noPrint = false; S.awForm.sportsmanship = false;
+      if (savedTourney) { S.awForm.tourney = savedTourney; S.awForm.tourneyNew = ""; }
+      render();
       if (bad.length) {
         flash("error", `${bad.length} award(s) could not be saved: ${bad[0]?.body?.error?.message || ""}`);
       } else if (isGreenCard) {
@@ -1857,6 +2034,50 @@ function viewAwards(main) {
       flash("error", `Couldn't save award: ${e && e.message ? e.message : "network error"}. Please try again.`);
     }
   };
+  $$("[data-edit-aw]").forEach((b) => (b.onclick = () => {
+    const id = b.dataset.editAw;
+    const aw = S.awards.find((x) => x.id === id);
+    const cell = $(`[data-aw-cell="${id}"]`);
+    if (!aw || !cell || cell.dataset.editing) return;
+    cell.dataset.editing = "1";
+    const raw = String(aw.f.AwardName || "").trim();
+    const parts = raw.split(/\s+[–—-]\s+/);
+    const baseT = parts[0] || raw;
+    const curSuffix = parts.length > 1 ? parts.slice(1).join(" – ").trim() : "";
+    const placeChoices = [...SPORTS_PLACES, "Sportsmanship Award"];
+    const isKnownPlace = !curSuffix || placeChoices.includes(curSuffix);
+    cell.innerHTML = `<div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+      <input type="text" data-ed-t="${id}" value="${esc(baseT)}" maxlength="100" placeholder="Tournament name" style="min-width:170px;flex:1">
+      <select data-ed-p="${id}" style="width:auto;min-width:140px">
+        <option value="" ${!curSuffix ? "selected" : ""}>No place</option>
+        ${placeChoices.map((pl) => `<option value="${esc(pl)}" ${curSuffix === pl ? "selected" : ""}>${esc(pl)}</option>`).join("")}
+        <option value="__other__" ${!isKnownPlace ? "selected" : ""}>Other…</option>
+      </select>
+      <input type="text" data-ed-o="${id}" value="${esc(!isKnownPlace ? curSuffix : "")}" maxlength="40" placeholder="Type place" style="width:120px" ${isKnownPlace ? "hidden" : ""}>
+      <button type="button" class="btn small primary" data-ed-save="${id}">Save</button>
+      <button type="button" class="btn small" data-ed-cancel="${id}">Cancel</button>
+    </div>`;
+    const pSel = $(`[data-ed-p="${id}"]`), oInp = $(`[data-ed-o="${id}"]`);
+    pSel.onchange = () => { oInp.hidden = pSel.value !== "__other__"; if (!oInp.hidden) oInp.focus(); };
+    $(`[data-ed-cancel="${id}"]`).onclick = () => render();
+    $(`[data-ed-save="${id}"]`).onclick = async () => {
+      const tVal = $(`[data-ed-t="${id}"]`).value.replace(/\s+/g, " ").trim();
+      const pVal = pSel.value === "__other__" ? oInp.value.replace(/\s+/g, " ").trim() : pSel.value;
+      if (!tVal) return flash("warn", "Enter a tournament name.");
+      const nextName = pVal ? `${tVal} – ${pVal}` : tVal;
+      const saveBtn = $(`[data-ed-save="${id}"]`);
+      saveBtn.disabled = true; saveBtn.textContent = "Saving…";
+      try {
+        await graph("PATCH", `${itemsUrl(L.awards)}/${id}/fields`, { AwardName: nextName });
+        await loadAwards();
+        render();
+        flash("ok", `Updated award to "${nextName}".`);
+      } catch (e) {
+        flash("error", e.message || "Couldn't update award.");
+        saveBtn.disabled = false; saveBtn.textContent = "Save";
+      }
+    };
+  }));
   $$("[data-del]").forEach((b) => (b.onclick = async () => {
     if (!confirm("Delete this award?")) return;
     try { await graph("DELETE", `${itemsUrl(L.awards)}/${b.dataset.del}`); await loadAwards(); render(); } catch (e) { flash("error", e.message); }
@@ -3080,11 +3301,14 @@ function bindYearTools() {
       badgeEl.textContent = cleanCount ? `(${cleanCount})` : "";
     }
 
+    const missingYl = YOUNG_LEADERS_AWARDS.filter((yl) => !allNow.some((c) => isYoungLeadersCat(c.f.Category) && lc(c.f.Title) === lc(yl.title)));
+
     $("#mgAwards").innerHTML = `
       ${catDatalist}
       <div class="row" style="gap:8px; align-items:center; justify-content:space-between; margin:0 0 8px; flex-wrap:wrap">
         <span class="small muted">Showing <b>${list.length}</b> of ${allNow.length} awards · edit inline (saves automatically).</span>
         <div class="row" style="gap:6px; align-items:center; flex-wrap:wrap">
+          ${missingYl.length ? `<button type="button" class="btn small primary" id="mcSyncYl" title="Add all ${missingYl.length} Young Leaders awards (Certificate of Recognition) to the SharePoint Award Catalogue">+ Sync Young Leaders (${missingYl.length}) to SharePoint</button>` : ""}
           <button type="button" class="btn small" id="mcCopyGuide" title="Copy live Service Points & Advisor-only award list for teachers">Copy teacher &amp; advisor list</button>
           ${list.length ? `
           ${springOnlyShown.length ? `<button type="button" class="btn small" id="bulkSpringToBoth" title="Change every shown Spring-only award to All year (Fall & Spring)">Include Fall for ${springOnlyShown.length} Spring-only</button>` : ""}
@@ -3148,6 +3372,36 @@ function bindYearTools() {
       } catch (e) { flash("error", e.message); }
     };
     $$("[data-cat-del]").forEach((b) => (b.onclick = () => removeCatalogueItem(b.dataset.catDel)));
+    const syncYlBtn = $("#mcSyncYl");
+    if (syncYlBtn) syncYlBtn.onclick = async () => {
+      syncYlBtn.disabled = true; syncYlBtn.textContent = "Syncing…";
+      try {
+        const ylCatName = allNow.map((c) => c.f.Category).find(isYoungLeadersCat) || "Young Leaders";
+        let order = Math.max(0, ...allNow.map((c) => c.f.SortOrder || 0));
+        const res = await batch(missingYl.map((yl) => ({
+          method: "POST",
+          url: itemsUrl(L.catalogue),
+          body: { fields: {
+            Title: yl.title,
+            Category: ylCatName,
+            CertificateType: "Certificate of Recognition",
+            Season: "Both",
+            Criteria: yl.criteria,
+            Active: true,
+            SortOrder: ++order,
+          } },
+        })));
+        const bad = batchFailures(res);
+        res.forEach((r) => { if (r && r.status < 300 && r.body) S.catalogueAll.push(norm(r.body)); });
+        S.catalogue = teacherCatalogue();
+        S.mcCat = ylCatName;
+        drawAwards();
+        flash(bad.length ? "warn" : "ok", `Added ${missingYl.length - bad.length} Young Leaders award(s) to SharePoint under "${ylCatName}"${bad.length ? ` (${bad.length} failed)` : ""}.`);
+      } catch (e) {
+        flash("error", e.message || "Couldn't sync Young Leaders awards.");
+        syncYlBtn.disabled = false; syncYlBtn.textContent = `+ Sync Young Leaders (${missingYl.length}) to SharePoint`;
+      }
+    };
     const copyGuideBtn = $("#mcCopyGuide");
     if (copyGuideBtn) copyGuideBtn.onclick = async () => {
       const act = allNow.filter((c) => c.f.Active !== false);
