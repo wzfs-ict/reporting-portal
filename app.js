@@ -351,11 +351,11 @@ const studentById = (id) => S.students.find((s) => s.f.Title === id);
 
 // ── Roles (layout only — real access comes from SharePoint) ──
 const isAdmin = () => P().admins.map(lc).includes(S.me);
-// Principal: reviews and corrects every grade, and gives the go-ahead for report cards (admins can too, as backup).
+// Principal & Section Heads (Division Heads): finalise grades (go-ahead for report cards). Admin/ICT never finalises.
 const isPrincipal = () => (P().principals || []).map(lc).includes(S.me);
-const canApprove = () => isPrincipal() || isAdmin();
-// The go-ahead for one grade: the Principal (or an admin) for any grade, a division head for their own grades.
-const canApproveGrade = (g) => canApprove() || headGrades().includes(g);
+const canApprove = () => isPrincipal();
+// Finalisation (go-ahead) for one grade: Principal for any grade, Section Head (division head) for their own grades.
+const canApproveGrade = (g) => isPrincipal() || headGrades().includes(g);
 const reviewGrades = () => P().grades.filter(canApproveGrade);
 const isLibrarian = () => (P().librarians || []).map(lc).includes(S.me);
 const isPrimary = (g) => ((P().primary || {}).grades || []).includes(g);
@@ -387,6 +387,25 @@ const deptOfCat = (cat) => { const rows = (S.catalogueAll || []).filter((c) => l
 const isHodOnly = () => Boolean(deptCfg()) && (!realAdmin() || Boolean(S.viewAs));
 const usePreviewMode = () => localStorage.getItem("pde_preview_as_student") === "true";
 const deptMatch = (d, subject) => new RegExp(d.match, "i").test(subject || "");
+// Award verification: strictly Teachers (own entries), HoDs (department awards), Class Advisors (their grade),
+// Section Head (division head for their grades), and Principal. Admin/ICT and Librarian do NOT verify awards.
+function canVerifyAward(a) {
+  if (!a || !a.f) return false;
+  if (a.f.Points || a.f.CertificateType === "Service Points") return false;
+  const grade = a.f.Grade || studentById(a.f.StudentID)?.f.Grade || "";
+  if (isPrincipal()) return true;
+  if (grade && isDivisionHeadOf(grade)) return true;
+  if (grade && advisorEmails(grade).includes(S.me)) return true;
+  const dept = deptOfCat(a.f.Category);
+  const rep = certRep();
+  if (rep && dept === rep) return true;
+  const d = deptCfg();
+  if (d && (!grade || (d.grades || []).includes(grade))) {
+    if (lc(dept) === lc(d.name) || deptMatch(d, `${a.f.AwardName || ""} ${a.f.Category || ""}`)) return true;
+  }
+  if (a.by && a.by === S.me) return true;
+  return false;
+}
 const viewGrades = () => isLeader() ? P().grades : P().grades.filter((g) => advisorGrades().includes(g) || headGrades().includes(g));
 // "View as" (admins only): preview the app as someone else. Read-only; graph() refuses writes.
 const realAdmin = () => P().admins.map(lc).includes(S.realMe);
@@ -438,7 +457,8 @@ function tabsFor() {
   }
   const t = [["classes", "My classes"], ["awards", "Awards"]];
   if (reviewGrades().length) t.unshift(["review", canApprove() ? "Principal review" : `Review (${reviewGrades()[0]}–${reviewGrades().slice(-1)[0]})`]);
-  if (isLibrarian() || isAdmin() || certRep() || headGrades().length) t.push(["certs", "Certificates"]);
+  else if (isLeader()) t.unshift(["review", "Dashboard"]);
+  if (isLibrarian() || isAdmin() || isPrincipal() || certRep() || headGrades().length || deptCfg() || advisorGrades().length) t.push(["certs", "Certificates"]);
   if (viewGrades().length) t.push(["advisor", headGrades().length && !advisorGrades().length && !isLeader() ? "Division view" : "Advisor view"]);
   if (deptCfg()) t.push(["dept", `${deptCfg().name} department`]);
   if (isReportTeam()) t.push(["export", "Report cards"], ["transcript", "Transcripts"], ["students", "Bobaes"]);
@@ -1155,13 +1175,55 @@ function viewAdvisor(main) {
       <tbody>${roster.map((s) => { const c = commentFor(s.f.Title); return `
         <tr data-sid="${esc(s.f.Title)}"><td><div class="who-cell">${photo(s.f.Title, 40)}<div><b>${esc(s.f.CalledName || s.f.FullName)}</b><div class="small muted">${esc(s.f.FullName)}</div></div></div></td>
         <td><textarea class="cmt" rows="3" maxlength="1200" ${canComment ? "" : "disabled"}>${esc(c?.f.Comment || "")}</textarea></td>
-        <td class="rowstate"></td></tr>`; }).join("")}</tbody></table></div>`;
+        <td class="rowstate"></td></tr>`; }).join("")}</tbody></table></div>
+    ${(() => {
+      const gAw = S.awards.filter((a) => a.f.Grade === g && !a.f.Points && a.f.CertificateType !== "Service Points")
+        .sort((a, b) => (a.f.FullName || "").localeCompare(b.f.FullName || "") || (a.f.AwardName || "").localeCompare(b.f.AwardName || ""));
+      const canVerifyAny = gAw.some((a) => canVerifyAward(a) && !a.f.Verified);
+      return `
+        <div class="row" style="align-items:center;justify-content:space-between;margin-top:20px">
+          <h2 style="margin:0">Grade ${esc(g)} awards &amp; verification <span class="small muted">(${gAw.length})</span></h2>
+          ${canVerifyAny ? `<button type="button" class="btn small primary" id="advVerifyAll">Verify all unverified (${gAw.filter((a) => canVerifyAward(a) && !a.f.Verified).length})</button>` : ""}
+        </div>
+        <p class="small muted" style="margin-top:4px">Class advisors, HoDs, Section Heads, and the Principal verify awards here (Admin does not verify awards).</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th class="center" style="width:76px">Verified</th><th>Bobae</th><th>Award</th><th>Certificate</th><th>Given by</th></tr></thead>
+          <tbody>${gAw.map((a) => `<tr data-adv-aw="${esc(a.id)}">
+            <td class="center">${canVerifyAward(a)
+              ? `<input type="checkbox" class="advAwVer" ${a.f.Verified ? "checked" : ""} title="${a.f.Verified && a.f.VerifiedBy ? `Verified by ${esc(a.f.VerifiedBy)}` : "Tick to verify"}">`
+              : a.f.Verified ? `<span class="badge ok" title="Verified by ${esc(a.f.VerifiedBy || "")}">✓</span>` : `<span class="small muted">Pending</span>`}</td>
+            <td><b>${esc(a.f.CalledName || a.f.FullName)}</b> <span class="small muted">${esc(a.f.FullName)}</span></td>
+            <td>${esc(a.f.AwardName)}${a.f.Detail ? `<div class="small muted">${esc(a.f.Detail)}</div>` : ""}<div class="small muted">${esc(a.f.Category || "")}</div></td>
+            <td class="small">${esc(a.f.CertificateType || "")}</td>
+            <td class="small">${esc(a.byName || a.f.AwardedBy || "")}</td>
+          </tr>`).join("") || `<tr><td colspan="5" class="muted">No certificate awards entered for ${esc(g)} yet.</td></tr>`}</tbody>
+        </table></div>`;
+    })()}`;
   $("#advGrade").onchange = (e) => { S.advGrade = e.target.value; S.advMidOpen = ""; render(); };
   $$("[data-advp]", main).forEach((b) => (b.onclick = () => { S.advPeriod = b.dataset.advp === "Midterm" ? "Midterm" : ""; S.advMidOpen = ""; render(); }));
   const ptcBtn = $("#toPtc"); if (ptcBtn) ptcBtn.onclick = () => go("ptc");
   $$("[data-open]").forEach((b) => (b.onclick = () => { const c = classes[+b.dataset.open]; openClass(c.grade, c.subject, c.level, c.by, "advisor"); }));
   $$("[data-midview]").forEach((b) => (b.onclick = () => { S.advMidOpen = S.advMidOpen === b.dataset.midview ? "" : b.dataset.midview; render(); }));
   const closeMid = $("#closeMidView"); if (closeMid) closeMid.onclick = () => { S.advMidOpen = ""; render(); };
+  const setAdvAwVer = async (ids, on) => {
+    const res = await batch(ids.map((id) => ({ method: "PATCH", url: `${itemsUrl(L.awards)}/${id}/fields`, body: { Verified: on, VerifiedBy: on ? S.meName : "" } })));
+    const bad = batchFailures(res);
+    for (const id of ids) { const a = S.awards.find((x) => x.id === id); if (a) { a.f.Verified = on; a.f.VerifiedBy = on ? S.meName : ""; } }
+    return bad.length;
+  };
+  $$(".advAwVer", main).forEach((cb) => (cb.onchange = async () => {
+    const id = cb.closest("tr").dataset.advAw;
+    try { const bad = await setAdvAwVer([id], cb.checked); if (bad) throw new Error("Not saved"); render(); }
+    catch (e) { cb.checked = !cb.checked; flash("error", "Could not save verification — ask ICT to re-run Setup → 4 - Permissions."); }
+  }));
+  const advVerAll = $("#advVerifyAll");
+  if (advVerAll) advVerAll.onclick = async () => {
+    const ids = S.awards.filter((a) => a.f.Grade === g && !a.f.Points && a.f.CertificateType !== "Service Points" && canVerifyAward(a) && !a.f.Verified).map((a) => a.id);
+    if (!ids.length || !confirm(`Verify ${ids.length} award${ids.length > 1 ? "s" : ""} for ${g}?`)) return;
+    advVerAll.disabled = true; advVerAll.textContent = "Saving…";
+    try { const bad = await setAdvAwVer(ids, true); render(); flash(bad ? "error" : "ok", bad ? `${bad} could not be saved.` : `Verified ${ids.length} award${ids.length > 1 ? "s" : ""} for ${g}.`); }
+    catch (e) { flash("error", e.message); advVerAll.disabled = false; }
+  };
   if (canComment) {
     for (const tr of $$("tr[data-sid]", main)) {
       const ta = $(".cmt", tr), state = $(".rowstate", tr), sid = tr.dataset.sid;
@@ -1300,32 +1362,47 @@ function viewReview(main) {
 function viewCerts(main) {
   const order = P().grades;
   const meRep = certRep();
-  const headScope = headGrades().length > 0 && !isAdmin() && !isLibrarian() && !isReportTeam();
+  const meHod = deptCfg();
+  const myAdvGrades = advisorGrades();
+  const fullCertView = isAdmin() || isPrincipal() || isLibrarian() || isReportTeam();
+  const canPrintCerts = isLibrarian() || isReportTeam() || isAdmin() || isPrincipal() || !!meRep || headGrades().length > 0;
+  const headScope = headGrades().length > 0 && !fullCertView;
+  const inMyCertScope = (c) => {
+    if (fullCertView) return true;
+    if (meRep && c.dept === meRep) return true;
+    if (headGrades().includes(c.grade)) return true;
+    if (myAdvGrades.includes(c.grade)) return true;
+    if (meHod && (!c.grade || (meHod.grades || []).includes(c.grade)) && (lc(c.dept) === lc(meHod.name) || deptMatch(meHod, `${c.a.f.AwardName || ""} ${c.a.f.Category || ""}`))) return true;
+    return false;
+  };
   const certs = S.awards.filter((a) => !a.f.Points && a.f.CertificateType !== "Service Points")
     .map((a) => { const st = studentById(a.f.StudentID)?.f || {}; return { a, dept: deptOfCat(a.f.Category), grade: a.f.Grade || st.Grade || "", name: st.CertificateName || a.f.FullName || "", called: st.CalledName || a.f.CalledName || "" }; })
-    .filter((c) => (!meRep || c.dept === meRep) && (!headScope || headGrades().includes(c.grade)))
+    .filter(inMyCertScope)
     .sort((x, y) => order.indexOf(x.grade) - order.indexOf(y.grade) || x.name.localeCompare(y.name) || (x.a.f.AwardName || "").localeCompare(y.a.f.AwardName || ""));
   const F = S.certF = S.certF || { grade: "", cat: "", status: "todo" };
   const cats = [...new Set(certs.map((c) => c.a.f.Category).filter(Boolean))].sort();
   const shown = certs.filter((c) => (!F.grade || c.grade === F.grade) && (!F.cat || c.a.f.Category === F.cat)
     && (F.status === "all" ? true : F.status === "done" ? !!c.a.f.Printed : F.status === "prepared" ? !!c.a.f.NoPrint : !c.a.f.Printed && !c.a.f.NoPrint));
   // What may go to the printer: not "already prepared", and either a school certificate (the librarian's own)
-  // or a department certificate the rep has verified.
+  // or a department certificate verified by Teachers / HoDs / Class Advisors / Section Head / Principal.
   const printable = shown.filter((c) => !c.a.f.NoPrint && (c.dept === "School" || !!c.a.f.Verified));
   const waiting = shown.filter((c) => !c.a.f.NoPrint && !c.a.f.Printed && c.dept !== "School" && !c.a.f.Verified).length;
   const byGrade = order.map((g) => [g, shown.filter((c) => c.grade === g)]).filter(([, l]) => l.length);
   const done = certs.filter((c) => c.a.f.Printed).length;
   const prepared = certs.filter((c) => c.a.f.NoPrint).length;
-  const canVerify = (c) => isAdmin() || isLibrarian() || (!!meRep && c.dept === meRep) || isDivisionHeadOf(c.grade);
+  // Admin and Librarian NEVER verify awards; only Teachers (own), HoDs, Class Advisors, Section Head, and Principal verify.
+  const canVerify = (c) => canVerifyAward(c.a);
   const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, t]) => `<option value="${esc(k)}" ${k === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
   main.innerHTML = `
     <div class="no-print">
       <h1>Certificates</h1>
       <p class="lede"><span class="badge info">${esc(P().semester)} ${esc(P().academicYear)}</span> ${meRep
-        ? `Every <b>${esc(meRep)}</b> certificate this semester. Check each award, tick <b>Verified</b>, then print — only verified certificates print. Teachers enter the awards (that is what puts them on the report card); you check and print.`
+        ? `Every <b>${esc(meRep)}</b> certificate this semester. Check each award, tick <b>Verified</b>, then print — only verified certificates print.`
         : headScope
           ? `Every certificate for <b>${esc(headGrades()[0])}–${esc(headGrades().slice(-1)[0])}</b> this semester. Check each award, tick <b>Verified</b>, print certificates, and tick them off when printed.`
-          : `Every certificate given this semester, class by class. Department certificates print only after the department rep verifies them. Awards marked "already prepared" (DHSS, PTL) have a paper certificate already and never print here. Print the list, print the certificates, then tick them off.`}</p>
+          : !fullCertView
+            ? `Certificates for your ${[meHod ? `${meHod.name} department` : "", myAdvGrades.length ? `homeroom (${myAdvGrades.join(", ")})` : ""].filter(Boolean).join(" & ")}. Check each award and tick <b>Verified</b> once confirmed.`
+            : `Every certificate given this semester, class by class. Awards are verified by Teachers, HoDs, Class Advisors, Section Heads, or the Principal (Admin does not verify awards). Awards marked "already prepared" never print here.`}</p>
       <div id="flash"></div>
       <div class="stats">
         <div class="stat"><div class="k">Certificates</div><div class="v">${certs.length}</div></div>
@@ -1338,11 +1415,11 @@ function viewCerts(main) {
         <label style="max-width:240px"><span>Award type</span>${sel("cfCat", [["", "All types"], ...cats.map((c) => [c, c])], F.cat)}</label>
         <label style="max-width:180px"><span>Show</span>${sel("cfStatus", [["todo", "Still to print"], ["done", "Printed"], ["prepared", "Already prepared"], ["all", "All"]], F.status)}</label>
         <button class="btn primary" id="cfPrint">🖨 Print this list</button>
-        ${printable.length && F.status !== "done" ? `<button class="btn primary" id="cfCerts">🎓 Print certificates (${printable.length})</button>` : ""}
+        ${canPrintCerts && printable.length && F.status !== "done" ? `<button class="btn primary" id="cfCerts">🎓 Print certificates (${printable.length})</button>` : ""}
         <button class="btn" id="cfXlsx">Excel</button>
-        ${F.status !== "done" && printable.length ? `<button class="btn" id="cfMark">Mark all shown as printed</button>` : ""}
-        ${(meRep || isAdmin() || headGrades().length > 0) && F.status !== "done" && shown.some((c) => canVerify(c) && !c.a.f.Verified) ? `<button class="btn" id="cfVerify">Verify all shown</button>` : ""}
-        ${waiting ? `<span class="small muted">${waiting} waiting for department verification</span>` : ""}
+        ${canPrintCerts && F.status !== "done" && printable.length ? `<button class="btn" id="cfMark">Mark all shown as printed</button>` : ""}
+        ${F.status !== "done" && shown.some((c) => canVerify(c) && !c.a.f.Verified) ? `<button class="btn" id="cfVerify">Verify all shown</button>` : ""}
+        ${waiting ? `<span class="small muted">${waiting} waiting for academic verification</span>` : ""}
       </div>
     </div>
     <div class="cert-list">
@@ -1350,8 +1427,8 @@ function viewCerts(main) {
       ${byGrade.map(([g, l]) => `<div class="cert-grade">
         <h3>${esc(g)} · ${esc(advisorName(g))} <span class="small muted">${l.length} certificate${l.length > 1 ? "s" : ""}</span></h3>
         <div class="table-wrap"><table><thead><tr><th style="width:40px;text-align:center">✓</th><th class="center">Verified</th><th>Name on certificate</th><th>Award</th><th>Certificate</th><th>Given by</th><th>Date</th></tr></thead><tbody>
-          ${l.map((c) => `<tr data-aid="${esc(c.a.id)}"><td style="text-align:center"><input type="checkbox" class="cPrinted" ${c.a.f.Printed ? "checked" : ""} ${c.a.f.NoPrint ? "disabled" : ""}></td>
-            <td class="center">${canVerify(c) ? `<input type="checkbox" class="cVerified" ${c.a.f.Verified ? "checked" : ""}>` : c.a.f.Verified ? `<span class="badge ok" title="Verified by ${esc(c.a.f.VerifiedBy || "")}">✓</span>` : `<span class="small muted">${c.dept === "School" ? "school" : esc(c.dept)}</span>`}</td>
+          ${l.map((c) => `<tr data-aid="${esc(c.a.id)}"><td style="text-align:center"><input type="checkbox" class="cPrinted" ${c.a.f.Printed ? "checked" : ""} ${c.a.f.NoPrint || !canPrintCerts ? "disabled" : ""}></td>
+            <td class="center">${canVerify(c) ? `<input type="checkbox" class="cVerified" ${c.a.f.Verified ? "checked" : ""} title="${c.a.f.Verified && c.a.f.VerifiedBy ? `Verified by ${esc(c.a.f.VerifiedBy)}` : "Tick to verify"}">` : c.a.f.Verified ? `<span class="badge ok" title="Verified by ${esc(c.a.f.VerifiedBy || "")}">✓</span>` : `<span class="small muted">${c.dept === "School" ? "school" : esc(c.dept)}</span>`}</td>
             <td><b>${esc(c.name)}</b>${c.called && !c.name.includes(c.called) ? ` <span class="small muted">(${esc(c.called)})</span>` : ""}</td>
             <td>${esc(c.a.f.AwardName)}${c.a.f.Detail ? `<div class="small muted">${esc(c.a.f.Detail)}</div>` : ""}${c.a.f.NoPrint ? `<div class="small muted">already prepared</div>` : ""}</td><td class="small">${esc(c.a.f.CertificateType || "")}</td><td class="small">${esc(c.a.byName || c.a.f.AwardedBy || "")}</td><td class="small">${esc((c.a.f.AwardDate || "").slice(0, 10))}</td></tr>`).join("")}
         </tbody></table></div></div>`).join("") || `<p class="muted">${certs.length ? "Nothing here with these filters." : "No certificates have been given this semester yet."}</p>`}
@@ -1592,6 +1669,102 @@ const YOUNG_LEADERS_AWARDS = [
   { id: "__yl_18", title: "Outstanding Community Impact Award", group: "IV. Special Recognition", criteria: "Special Recognition — Makes a meaningful, observable contribution to the welfare of the school or wider community." },
   { id: "__yl_19", title: "Faithful Service Award", group: "IV. Special Recognition", criteria: "Special Recognition — Demonstrates sustained dedication and consistency in ordinary and assigned service responsibilities." },
 ];
+// Master canonical grouped categories — exact category names preserved for house-style certificate templates.
+// PE / Sports stays on the External Tournament builder until finalized after Setup inspection.
+const CANONICAL_AWARD_GROUPS = [
+  {
+    key: "young_leaders",
+    category: "Young Leaders",
+    match: isYoungLeadersCat,
+    defaultType: "Certificate of Recognition",
+    items: YOUNG_LEADERS_AWARDS,
+  },
+  {
+    key: "honours",
+    category: "Honours & High Honours",
+    match: (cat) => /^honou?rs?\s*(?:&|and)\s*high\s+honou?rs?$/i.test(String(cat || "").trim()),
+    defaultType: "Certificate of Achievement",
+    items: [
+      { id: "__can_hon_mid", title: "Honours (Midterm)", group: "Midterm", criteria: "All midterm subject scores above 85%.", type: "Certificate of Achievement" },
+      { id: "__can_hhon_mid", title: "High Honours (Midterm)", group: "Midterm", criteria: "All midterm subject scores above 90%.", type: "Certificate of Achievement" },
+      { id: "__can_hon_fin", title: "Honours (Finals)", group: "Finals", criteria: "All final subject scores above 85%.", type: "Certificate of Achievement" },
+      { id: "__can_hhon_fin", title: "High Honours (Finals)", group: "Finals", criteria: "All final subject scores above 90%.", type: "Certificate of Achievement" },
+    ],
+  },
+  {
+    key: "top_students",
+    category: "Top Students",
+    match: (cat) => /^top\s+students?$/i.test(String(cat || "").trim()),
+    defaultType: "Certificate of Distinction",
+    items: [
+      { id: "__can_top_1", title: "Top Student Award", group: "Academic Distinction", criteria: "Highest overall average in the class, above 90%.", type: "Certificate of Distinction" },
+    ],
+  },
+  {
+    key: "green_cards",
+    category: "Green Cards",
+    match: (cat) => /^green\s+cards?$/i.test(String(cat || "").trim()),
+    defaultType: "Certificate of Recognition",
+    items: [
+      { id: "__can_gc_bronze", title: "Green Card Award (Bronze)", group: "Cumulative Green Merits", criteria: "25 Green Merits for excellent achievements in school work and behaviour." },
+      { id: "__can_gc_silver", title: "Green Card Award (Silver)", group: "Cumulative Green Merits", criteria: "50 Green Merits for excellent achievements in school work and behaviour." },
+      { id: "__can_gc_gold", title: "Green Card Award (Gold)", group: "Cumulative Green Merits", criteria: "75 Green Merits for excellent achievements in school work and behaviour." },
+      { id: "__can_gc_plat", title: "Green Card Award (Platinum)", group: "Cumulative Green Merits", criteria: "150 Green Merits for excellent achievements in school work and behaviour." },
+    ],
+  },
+  {
+    key: "english_token",
+    category: "English Token",
+    match: (cat) => /^english\s+tokens?$/i.test(String(cat || "").trim()),
+    defaultType: "Certificate of Recognition",
+    items: [
+      { id: "__can_et_gold", title: "English Token Award (Gold)", group: "English Token Tiers", criteria: "100% English token score." },
+      { id: "__can_et_silver", title: "English Token Award (Silver)", group: "English Token Tiers", criteria: "English token score above 98%." },
+      { id: "__can_et_bronze", title: "English Token Award (Bronze)", group: "English Token Tiers", criteria: "English token score above 95%." },
+    ],
+  },
+  {
+    key: "pde",
+    category: "PDE",
+    match: (cat) => /^pde$|^purpose[- ]driven\s+education$/i.test(String(cat || "").trim()),
+    defaultType: "Certificate of Recognition",
+    items: [
+      { id: "__can_pde_gm", title: "Purpose-Driven Education Goal Master Award", group: "Purpose-Driven Education", criteria: "Consistently achieving personal and academic goals." },
+      { id: "__can_pde_ex", title: "Purpose-Driven Education Excellence Award", group: "Purpose-Driven Education", criteria: "Exceptional progress towards personal and academic goals." },
+      { id: "__can_pde_res", title: "Purpose-Driven Education Resilience Award", group: "Purpose-Driven Education", criteria: "Perseverance through repeated challenges." },
+    ],
+  },
+  {
+    key: "outstanding_student",
+    category: "Outstanding Student",
+    match: (cat) => /^outstanding\s+students?$/i.test(String(cat || "").trim()),
+    defaultType: "Certificate of Recognition",
+    items: [
+      { id: "__can_os_gold", title: "Outstanding Student Award (Gold)", group: "Outstanding Student Tiers", criteria: "Gold tier recognition for all-round excellence in attitude, service, and academics." },
+      { id: "__can_os_silver", title: "Outstanding Student Award (Silver)", group: "Outstanding Student Tiers", criteria: "Silver tier recognition for all-round excellence in attitude, service, and academics." },
+      { id: "__can_os_bronze", title: "Outstanding Student Award (Bronze)", group: "Outstanding Student Tiers", criteria: "Bronze tier recognition for all-round excellence in attitude, service, and academics." },
+    ],
+  },
+  {
+    key: "excellent_behaviour",
+    category: "Excellent Behaviour",
+    match: (cat) => /^excellent\s+behaviou?r$/i.test(String(cat || "").trim()),
+    defaultType: "Certificate of Recognition",
+    items: [
+      { id: "__can_eb_gold", title: "Excellent Behaviour Award (Gold)", group: "Behaviour Tiers", criteria: "Gold tier recognition for exemplary conduct and character throughout the semester." },
+      { id: "__can_eb_silver", title: "Excellent Behaviour Award (Silver)", group: "Behaviour Tiers", criteria: "Silver tier recognition for consistently positive conduct throughout the semester." },
+      { id: "__can_eb_bronze", title: "Excellent Behaviour Award (Bronze)", group: "Behaviour Tiers", criteria: "Bronze tier recognition for commendable behaviour throughout the semester." },
+    ],
+  },
+];
+const canonicalForCat = (cat) => CANONICAL_AWARD_GROUPS.find((g) => g.match(cat)) || null;
+const findCanonicalAward = (id) => {
+  for (const grp of CANONICAL_AWARD_GROUPS) {
+    const hit = grp.items.find((a) => a.id === id);
+    if (hit) return { grp, item: hit };
+  }
+  return null;
+};
 // Categories offered: every grade sees them all (teachers choose); at Midterm only the midterm ones
 // (config midtermAwardCategories: Honours & High Honours). Restricted categories only for their givers.
 function awardCategoriesFor() {
@@ -1617,24 +1790,26 @@ function awardOptions(cat, selectedId) {
   if (isSubjectTeacherCat(cat)) {
     return `<option value="">Choose…</option>` + SUBJECT_TEACHER_AWARDS.map((a) => `<option value="${esc(a.id)}" ${a.id === selectedId ? "selected" : ""}>${esc(a.label)} · All year</option>`).join("");
   }
-  if (isYoungLeadersCat(cat)) {
-    const existing = S.catalogue.filter((c) => isYoungLeadersCat(c.f.Category) && !wrongPeriod(c));
+  const can = canonicalForCat(cat);
+  if (can) {
+    const existing = S.catalogue.filter((c) => can.match(c.f.Category) && !wrongPeriod(c));
     const existingByTitle = new Map(existing.map((c) => [lc(c.f.Title), c]));
-    const groups = [...new Set(YOUNG_LEADERS_AWARDS.map((a) => a.group))];
+    const visibleCanonical = can.items.filter((a) => !wrongPeriod({ f: { Title: a.title } }));
+    const groups = [...new Set(visibleCanonical.map((a) => a.group))];
     const usedIds = new Set();
-    const groupedHtml = groups.map((grp) => {
-      const opts = YOUNG_LEADERS_AWARDS.filter((a) => a.group === grp).map((a) => {
+    const groupedHtml = groups.map((grpName) => {
+      const opts = visibleCanonical.filter((a) => a.group === grpName).map((a) => {
         const live = existingByTitle.get(lc(a.title));
         const val = live ? live.id : a.id;
         if (live) usedIds.add(live.id);
-        return `<option value="${esc(val)}" ${val === selectedId ? "selected" : ""}>${esc(a.title)} · All year</option>`;
+        return `<option value="${esc(val)}" ${val === selectedId ? "selected" : ""}>${esc(a.title)} · ${live ? seasonLabel(live.f.Season) : "All year"}${live && advisorOnly(live) ? " · advisors only" : ""}</option>`;
       }).join("");
-      return `<optgroup label="${esc(grp)}">${opts}</optgroup>`;
+      return opts ? `<optgroup label="${esc(grpName)}">${opts}</optgroup>` : "";
     }).join("");
     const extra = existing.filter((c) => !usedIds.has(c.id))
       .sort((a, b) => (a.f.Title || "").localeCompare(b.f.Title || ""))
-      .map((c) => `<option value="${esc(c.id)}" ${c.id === selectedId ? "selected" : ""}>${esc(c.f.Title)} · ${seasonLabel(c.f.Season)}</option>`).join("");
-    return `<option value="">Choose…</option>${groupedHtml}${extra ? `<optgroup label="Other Young Leaders">${extra}</optgroup>` : ""}`;
+      .map((c) => `<option value="${esc(c.id)}" ${c.id === selectedId ? "selected" : ""}>${esc(c.f.Title)} · ${seasonLabel(c.f.Season)}${advisorOnly(c) ? " · advisors only" : ""}</option>`).join("");
+    return `<option value="">Choose…</option>${groupedHtml}${extra ? `<optgroup label="Other in ${esc(cat)}">${extra}</optgroup>` : ""}`;
   }
   const rank = (c) => (c.f.Season === P().semester ? 0 : !c.f.Season || c.f.Season === "Both" ? 1 : 2);   // this semester's first
   const list = S.catalogue.filter((c) => c.f.Category === cat && !wrongPeriod(c)).sort((a, b) => rank(a) - rank(b) || (a.f.Title || "").localeCompare(b.f.Title || ""));
@@ -1719,13 +1894,15 @@ function viewAwards(main) {
     <h2>Awards this semester</h2>
     <label class="small"><input type="checkbox" id="awAllGrades" ${S.awAll ? "checked" : ""}> Show all grades</label>
     <div class="table-wrap" style="margin-top:8px"><table>
-      <thead><tr><th>Bobae</th><th>ID</th><th>Grade</th><th>Award</th><th>Type</th><th>Points</th><th>Date</th><th>Given by</th><th></th></tr></thead>
+      <thead><tr><th>Bobae</th><th>ID</th><th>Grade</th><th>Award</th><th>Type</th><th>Points</th><th class="center">Verified</th><th>Date</th><th>Given by</th><th></th></tr></thead>
       <tbody>${visible.sort((a, b) => (b.f.AwardDate || "").localeCompare(a.f.AwardDate || "")).map((a) => `
         <tr><td>${esc(a.f.FullName)}</td><td class="small">${esc(a.f.StudentID)}</td><td>${esc(a.f.Grade)}</td><td data-aw-cell="${a.id}">${esc(a.f.AwardName)}${a.f.Detail ? `<div class="small muted">${esc(a.f.Detail)}</div>` : ""}<div class="small muted">${esc(a.f.Category)}${a.f.NoPrint ? " · already prepared" : ""}</div></td>
-        <td class="small">${esc(a.f.CertificateType)}</td><td>${esc(a.f.Points || "")}</td><td class="small">${esc((a.f.AwardDate || "").slice(0, 10))}</td>
+        <td class="small">${esc(a.f.CertificateType)}</td><td>${esc(a.f.Points || "")}</td>
+        <td class="center">${(a.f.Points || a.f.CertificateType === "Service Points") ? `<span class="small muted">—</span>` : canVerifyAward(a) ? `<input type="checkbox" class="awTblVer" data-ver-aw="${a.id}" ${a.f.Verified ? "checked" : ""} title="${a.f.Verified && a.f.VerifiedBy ? `Verified by ${esc(a.f.VerifiedBy)}` : "Tick to verify"}">` : a.f.Verified ? `<span class="badge ok" title="Verified by ${esc(a.f.VerifiedBy || "")}">✓</span>` : `<span class="small muted">Pending</span>`}</td>
+        <td class="small">${esc((a.f.AwardDate || "").slice(0, 10))}</td>
         <td class="small">${a.by === S.me ? "You" : esc(a.byName || a.f.AwardedBy || "")}</td>
         <td class="nowrap">${a.by === S.me || isAdmin() ? `${isSportsCat(a.f.Category) ? `<button class="btn small" data-edit-aw="${a.id}" style="margin-right:4px">Edit</button>` : ""}<button class="btn small danger" data-del="${a.id}">Delete</button>` : ""}</td></tr>`).join("")}
-        ${!visible.length ? `<tr><td colspan="9" class="muted">None yet.</td></tr>` : ""}
+        ${!visible.length ? `<tr><td colspan="10" class="muted">None yet.</td></tr>` : ""}
       </tbody></table></div>`;
   const current = () => {
     const val = $("#awName").value;
@@ -1759,17 +1936,17 @@ function viewAwards(main) {
         },
       };
     }
-    const yl = YOUNG_LEADERS_AWARDS.find((a) => a.id === val);
-    if (yl) {
+    const canHit = findCanonicalAward(val);
+    if (canHit) {
       return {
-        id: yl.id,
-        _yl: yl,
+        id: canHit.item.id,
+        _canonical: canHit,
         f: {
-          Title: yl.title,
-          Category: $("#awCat").value || "Young Leaders",
-          CertificateType: "Certificate of Recognition",
-          Season: "Both",
-          Criteria: yl.criteria,
+          Title: canHit.item.title,
+          Category: $("#awCat").value || canHit.grp.category,
+          CertificateType: canHit.item.type || canHit.grp.defaultType || "Certificate of Recognition",
+          Season: canHit.item.season || "Both",
+          Criteria: canHit.item.criteria,
           Active: true,
         },
       };
@@ -1932,9 +2109,10 @@ function viewAwards(main) {
     const defaultId = isSportsCat(cat.value) ? "__sports_tournament" : "";
     nm.innerHTML = awardOptions(cat.value, defaultId);
     if (defaultId) nm.value = defaultId;
+    const can = canonicalForCat(cat.value);
     if (isSubjectTeacherCat(cat.value) && P().certificateTypes.includes("Teacher Award")) ty.value = "Teacher Award";
-    if (isYoungLeadersCat(cat.value) && P().certificateTypes.includes("Certificate of Recognition")) ty.value = "Certificate of Recognition";
-    if (isSportsCat(cat.value) && P().certificateTypes.includes("Certificate of Recognition")) ty.value = "Certificate of Recognition";
+    else if (can && P().certificateTypes.includes(can.defaultType)) ty.value = can.defaultType;
+    else if (isSportsCat(cat.value) && P().certificateTypes.includes("Certificate of Recognition")) ty.value = "Certificate of Recognition";
     remember(); updSel();
   };
   nm.onchange = () => {
@@ -2077,6 +2255,19 @@ function viewAwards(main) {
         saveBtn.disabled = false; saveBtn.textContent = "Save";
       }
     };
+  }));
+  $$("[data-ver-aw]").forEach((cb) => (cb.onchange = async () => {
+    const id = cb.dataset.verAw;
+    const on = cb.checked;
+    try {
+      await graph("PATCH", `${itemsUrl(L.awards)}/${id}/fields`, { Verified: on, VerifiedBy: on ? S.meName : "" });
+      const a = S.awards.find((x) => x.id === id);
+      if (a) { a.f.Verified = on; a.f.VerifiedBy = on ? S.meName : ""; }
+      flash("ok", on ? "Award verified." : "Verification cleared.");
+    } catch (e) {
+      cb.checked = !on;
+      flash("error", "Could not save verification — ask ICT to re-run Setup → 4 - Permissions.");
+    }
   }));
   $$("[data-del]").forEach((b) => (b.onclick = async () => {
     if (!confirm("Delete this award?")) return;
@@ -2690,7 +2881,7 @@ function viewSetup(main) {
       academicYear: $("#sYear").value.trim(), semester: $("#sSem").value, period: $("#sPeriod").value,
       admins: lines("#sAdmins"), leadership: lines("#sLead"),
       reportTeam: lines("#sReport"), transcriptTeam: lines("#sTranscript"), awardsOnly,
-      divisionHeads, certificateReps, awardCatchup: $("#sCatchup").checked, advisors, staff, names,
+      divisionHeads, certificateReps, awardCategoryGivers: P().awardCategoryGivers || {}, awardCatchup: $("#sCatchup").checked, advisors, staff, names,
     };
   };
   const writeSettingsJson = async (json) => {
@@ -3202,6 +3393,8 @@ function bindYearTools() {
       audHiddenBox: $("#audHiddenBox")?.open,
       svcStdBox: $("#svcStdBox")?.open,
       svcMoveBox: $("#svcMoveBox")?.open,
+      mcHealthBox: $("#mcHealthBox")?.open,
+      mcAccessBox: $("#mcAccessBox")?.open,
     };
     const rowMeta = (c) => {
       const used = aud.usedCount(c);
@@ -3303,8 +3496,69 @@ function bindYearTools() {
 
     const missingYl = YOUNG_LEADERS_AWARDS.filter((yl) => !allNow.some((c) => isYoungLeadersCat(c.f.Category) && lc(c.f.Title) === lc(yl.title)));
 
+    // Category Health Summary (active/hidden counts, canonical sync status, safe auto-hide, 1-click copy for review)
+    const healthCats = [...new Set([...catsNow, ...CANONICAL_AWARD_GROUPS.map((g) => catsNow.find((x) => g.match(x)) || g.category)])].sort((a, b) => a.localeCompare(b));
+    const healthRows = healthCats.map((catName) => {
+      const rowsInCat = allNow.filter((c) => c.f.Category === catName);
+      const act = rowsInCat.filter((c) => c.f.Active !== false);
+      const hid = rowsInCat.length - act.length;
+      const types = [...new Set(act.map((c) => c.f.CertificateType).filter(Boolean))];
+      const can = canonicalForCat(catName);
+      const missingCan = can ? can.items.filter((it) => !allNow.some((c) => can.match(c.f.Category) && lc(c.f.Title) === lc(it.title))) : [];
+      const nonStdActive = can ? act.filter((c) => !can.items.some((it) => lc(it.title) === lc(c.f.Title))) : [];
+      const givers = catGivers(catName);
+      const advCount = act.filter(advisorOnly).length;
+      return { catName, act, hid, types, can, missingCan, nonStdActive, givers, advCount };
+    });
+    const sportsCats = healthRows.filter((r) => isSportsCat(r.catName));
+    const healthBoxHtml = `
+      <details id="mcHealthBox" style="margin:0 0 10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${prevOpen.mcHealthBox ? "open" : ""}>
+        <summary style="cursor:pointer; font-weight:600">
+          Category health &amp; catalogue summary <span class="small muted">(${healthRows.length} categories · ${aud.activeCount} active, ${hiddenItems.length} hidden)</span>
+        </summary>
+        <div style="margin-top:10px">
+          <div class="row" style="gap:6px; margin-bottom:10px; flex-wrap:wrap; align-items:center">
+            <button type="button" class="btn small primary" id="mcCopyFullCat">Copy full catalogue summary</button>
+            ${sportsCats.length ? `<button type="button" class="btn small" id="mcCopySportsCat">Copy PE / Sports items only</button>` : ""}
+            <span class="small muted" id="mcHealthMsg">Hiding or syncing catalogue items never affects awards already saved for students.</span>
+          </div>
+          <div class="table-wrap" style="max-height:280px;overflow:auto"><table>
+            <thead><tr><th>Category</th><th class="num">Active</th><th class="num">Hidden</th><th>Certificate types</th><th>Access</th><th>Actions</th></tr></thead>
+            <tbody>${healthRows.map((r) => `<tr>
+              <td><b>${esc(r.catName)}</b>${r.can ? ` <span class="badge ok" title="Grouped canonical menu active">Grouped</span>` : isSportsCat(r.catName) ? ` <span class="badge info">Tournament builder</span>` : isSubjectTeacherCat(r.catName) ? ` <span class="badge info">Subject builder</span>` : ""}</td>
+              <td class="num">${r.act.length}</td>
+              <td class="num muted">${r.hid || "–"}</td>
+              <td class="small muted">${esc(r.types.join(", ") || (r.can ? r.can.defaultType : "—"))}</td>
+              <td class="small">${r.givers ? `<span class="badge warn" title="${esc(r.givers.join(", "))}">Restricted (${r.givers.length})</span>` : r.advCount && r.advCount === r.act.length ? `<span class="badge">Advisors only</span>` : `<span class="muted">All teachers</span>`}</td>
+              <td class="nowrap">
+                <button type="button" class="btn small" data-hc-filter="${esc(r.catName)}" style="padding:1px 7px">Filter</button>
+                ${r.missingCan.length ? `<button type="button" class="btn small primary" data-hc-sync="${esc(r.can.key)}" style="padding:1px 7px;margin-left:4px">+ Sync (${r.missingCan.length})</button>` : ""}
+                ${r.nonStdActive.length ? `<button type="button" class="btn small" data-hc-hide="${esc(r.can.key)}" style="padding:1px 7px;margin-left:4px" title="Hide non-standard items in this category (never deletes student awards)">Hide extra (${r.nonStdActive.length})</button>` : ""}
+              </td>
+            </tr>`).join("")}</tbody>
+          </table></div>
+        </div>
+      </details>`;
+    const catAccessText = Object.entries(P().awardCategoryGivers || {}).map(([k, arr]) => `${k} = ${(arr || []).join(", ")}`).join("\n");
+    const accessBoxHtml = `
+      <details id="mcAccessBox" style="margin:0 0 10px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2)" ${prevOpen.mcAccessBox ? "open" : ""}>
+        <summary style="cursor:pointer; font-weight:600">
+          Category access — who can give restricted categories <span class="small muted">(${Object.keys(P().awardCategoryGivers || {}).length} restricted)</span>
+        </summary>
+        <div style="margin-top:8px">
+          <p class="small muted" style="margin:0 0 6px">Categories not listed here are open to all teachers. One per line as <code>Category Name = email1, email2</code> (for example: <code>PTL Awards = asumeg-ang@zhongshischool.org, randy@zhongshischool.org</code>).</p>
+          <textarea id="mcCatAccess" rows="3" style="width:100%">${esc(catAccessText)}</textarea>
+          <div class="row" style="gap:8px;margin-top:8px;align-items:center">
+            <button type="button" class="btn small primary" id="mcSaveCatAccess">Save category access</button>
+            <span class="small muted">Saves to SharePoint Settings immediately.</span>
+          </div>
+        </div>
+      </details>`;
+
     $("#mgAwards").innerHTML = `
       ${catDatalist}
+      ${healthBoxHtml}
+      ${accessBoxHtml}
       <div class="row" style="gap:8px; align-items:center; justify-content:space-between; margin:0 0 8px; flex-wrap:wrap">
         <span class="small muted">Showing <b>${list.length}</b> of ${allNow.length} awards · edit inline (saves automatically).</span>
         <div class="row" style="gap:6px; align-items:center; flex-wrap:wrap">
@@ -3344,6 +3598,99 @@ function bindYearTools() {
       try { await graph("PATCH", `${itemsUrl(L.catalogue)}/${id}/fields`, fields); Object.assign(allNow.find((c) => c.id === id).f, fields); S.catalogue = teacherCatalogue(); flash("ok", "Saved."); }
       catch (e) { undo(); flash("error", e.message); }
     };
+    const syncCanonicalGroup = async (key, btn) => {
+      const grp = CANONICAL_AWARD_GROUPS.find((g) => g.key === key);
+      if (!grp) return;
+      const missing = grp.items.filter((it) => !allNow.some((c) => grp.match(c.f.Category) && lc(c.f.Title) === lc(it.title)));
+      if (!missing.length) return flash("ok", `All ${grp.category} awards are already in SharePoint.`);
+      if (btn) { btn.disabled = true; btn.textContent = "Syncing…"; }
+      try {
+        const targetCat = allNow.map((c) => c.f.Category).find((x) => grp.match(x)) || grp.category;
+        let order = Math.max(0, ...allNow.map((c) => c.f.SortOrder || 0));
+        const res = await batch(missing.map((it) => ({
+          method: "POST",
+          url: itemsUrl(L.catalogue),
+          body: { fields: {
+            Title: it.title,
+            Category: targetCat,
+            CertificateType: it.type || grp.defaultType || "Certificate of Recognition",
+            Season: it.season || "Both",
+            Criteria: it.criteria || "",
+            Active: true,
+            SortOrder: ++order,
+          } },
+        })));
+        const bad = batchFailures(res);
+        res.forEach((r) => { if (r && r.status < 300 && r.body) S.catalogueAll.push(norm(r.body)); });
+        S.catalogue = teacherCatalogue();
+        S.mcCat = targetCat;
+        drawAwards();
+        flash(bad.length ? "warn" : "ok", `Added ${missing.length - bad.length} "${targetCat}" award(s) to SharePoint${bad.length ? ` (${bad.length} failed)` : ""}.`);
+      } catch (e) {
+        flash("error", e.message || `Couldn't sync ${grp.category}.`);
+        drawAwards();
+      }
+    };
+    const formatCatSummary = (rowsToDump) => {
+      const lines = [`WZFS Live Award Catalogue Summary (${P().semester} ${P().academicYear})`, ""];
+      for (const r of rowsToDump) {
+        const allInCat = allNow.filter((c) => c.f.Category === r.catName).sort((a, b) => (a.f.Title || "").localeCompare(b.f.Title || ""));
+        lines.push(`=== ${r.catName} (${r.act.length} active, ${r.hid} hidden${r.givers ? `, restricted: ${r.givers.join(", ")}` : ""}) ===`);
+        for (const c of allInCat) {
+          lines.push(`  [${c.f.Active === false ? "HIDDEN" : "ACTIVE"}] ${c.f.Title} | ${c.f.CertificateType || "—"} | ${seasonLabel(c.f.Season)}${advisorOnly(c) ? " | Advisors only" : ""}`);
+        }
+        lines.push("");
+      }
+      return lines.join("\n");
+    };
+    const copyFullBtn = $("#mcCopyFullCat");
+    if (copyFullBtn) copyFullBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText(formatCatSummary(healthRows)); $("#mcHealthMsg").textContent = "Copied full catalogue summary to clipboard ✓"; }
+      catch (_) { flash("warn", "Could not access clipboard."); }
+    };
+    const copySpBtn = $("#mcCopySportsCat");
+    if (copySpBtn) copySpBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText(formatCatSummary(sportsCats)); $("#mcHealthMsg").textContent = "Copied PE / Sports items to clipboard ✓"; }
+      catch (_) { flash("warn", "Could not access clipboard."); }
+    };
+    $$("[data-hc-filter]").forEach((b) => (b.onclick = () => { S.mcCat = b.dataset.hcFilter; drawAwards(); }));
+    $$("[data-hc-sync]").forEach((b) => (b.onclick = () => syncCanonicalGroup(b.dataset.hcSync, b)));
+    $$("[data-hc-hide]").forEach((b) => (b.onclick = async () => {
+      const grp = CANONICAL_AWARD_GROUPS.find((g) => g.key === b.dataset.hcHide);
+      if (!grp) return;
+      const extras = allNow.filter((c) => c.f.Active !== false && grp.match(c.f.Category) && !grp.items.some((it) => lc(it.title) === lc(c.f.Title)));
+      if (!extras.length || !confirm(`Hide ${extras.length} non-standard item(s) in "${grp.category}"?\n\nExisting awards already given to students are never affected.`)) return;
+      b.disabled = true; b.textContent = "Hiding…";
+      try {
+        const res = await batch(extras.map((c) => ({ method: "PATCH", url: `${itemsUrl(L.catalogue)}/${c.id}/fields`, body: { Active: false } })));
+        const bad = batchFailures(res);
+        extras.forEach((c) => (c.f.Active = false));
+        S.catalogue = teacherCatalogue();
+        drawAwards();
+        flash(bad.length ? "warn" : "ok", `Hidden ${extras.length - bad.length} extra item(s) in "${grp.category}".`);
+      } catch (e) { flash("error", e.message); drawAwards(); }
+    }));
+    const saveAccBtn = $("#mcSaveCatAccess");
+    if (saveAccBtn) saveAccBtn.onclick = async () => {
+      const nextGivers = {};
+      for (const line of ($("#mcCatAccess").value || "").split("\n")) {
+        const idx = line.indexOf("=");
+        if (idx === -1) continue;
+        const catName = line.slice(0, idx).trim();
+        const emails = emailsOf(line.slice(idx + 1));
+        if (catName && emails.length) nextGivers[catName] = emails;
+      }
+      saveAccBtn.disabled = true; saveAccBtn.textContent = "Saving…";
+      try {
+        const json = { ...collectSettingsJson(), awardCategoryGivers: nextGivers };
+        await writeSettingsJson(json);
+        render();
+        flash("ok", `Saved category access rules (${Object.keys(nextGivers).length} restricted).`);
+      } catch (e) {
+        flash("error", e.message || "Couldn't save category access.");
+        saveAccBtn.disabled = false; saveAccBtn.textContent = "Save category access";
+      }
+    };
     const addStandardRole = async (title, criteria) => {
       const it = await graph("POST", itemsUrl(L.catalogue), { fields: {
         Title: title,
@@ -3373,35 +3720,7 @@ function bindYearTools() {
     };
     $$("[data-cat-del]").forEach((b) => (b.onclick = () => removeCatalogueItem(b.dataset.catDel)));
     const syncYlBtn = $("#mcSyncYl");
-    if (syncYlBtn) syncYlBtn.onclick = async () => {
-      syncYlBtn.disabled = true; syncYlBtn.textContent = "Syncing…";
-      try {
-        const ylCatName = allNow.map((c) => c.f.Category).find(isYoungLeadersCat) || "Young Leaders";
-        let order = Math.max(0, ...allNow.map((c) => c.f.SortOrder || 0));
-        const res = await batch(missingYl.map((yl) => ({
-          method: "POST",
-          url: itemsUrl(L.catalogue),
-          body: { fields: {
-            Title: yl.title,
-            Category: ylCatName,
-            CertificateType: "Certificate of Recognition",
-            Season: "Both",
-            Criteria: yl.criteria,
-            Active: true,
-            SortOrder: ++order,
-          } },
-        })));
-        const bad = batchFailures(res);
-        res.forEach((r) => { if (r && r.status < 300 && r.body) S.catalogueAll.push(norm(r.body)); });
-        S.catalogue = teacherCatalogue();
-        S.mcCat = ylCatName;
-        drawAwards();
-        flash(bad.length ? "warn" : "ok", `Added ${missingYl.length - bad.length} Young Leaders award(s) to SharePoint under "${ylCatName}"${bad.length ? ` (${bad.length} failed)` : ""}.`);
-      } catch (e) {
-        flash("error", e.message || "Couldn't sync Young Leaders awards.");
-        syncYlBtn.disabled = false; syncYlBtn.textContent = `+ Sync Young Leaders (${missingYl.length}) to SharePoint`;
-      }
-    };
+    if (syncYlBtn) syncYlBtn.onclick = () => syncCanonicalGroup("young_leaders", syncYlBtn);
     const copyGuideBtn = $("#mcCopyGuide");
     if (copyGuideBtn) copyGuideBtn.onclick = async () => {
       const act = allNow.filter((c) => c.f.Active !== false);
@@ -3644,9 +3963,10 @@ async function applyPermissions(specs, staffEmails, out) {
       for (const e of approvers) await sp("POST", `${base}/roleassignments/addroleassignment(principalid=${await userId(e)},roledefid=${role(3)})`);
       if (approvers.length) extra += ` · Principal and division heads (${approvers.length}): Contribute (go-ahead)`;
     }
-    if (s.name === L.awards) {   // division heads review every award in their grades; the librarian ticks certificates as printed; reps verify their department
-      const more = [...new Set([...heads.map(([e]) => e), ...librarians, ...certReps])].filter((e) => !reportTeam.includes(e));
-      await design(more); if (more.length) extra += ` · Division heads and librarian (${more.length}): Design`;
+    if (s.name === L.awards) {   // Section Heads, Class Advisors, HoDs, Certificate Reps verify awards; Librarian marks printed
+      const allAdvisors = P().grades.flatMap(advisorEmails);
+      const more = [...new Set([...heads.map(([e]) => e), ...deptHeads.map(([e]) => e), ...allAdvisors, ...librarians, ...certReps])].filter((e) => !reportTeam.includes(e));
+      await design(more); if (more.length) extra += ` · Section heads, advisors, HoDs & librarian (${more.length}): Design`;
     }
     if (s.name === L.students || s.name === L.photos) {   // Admin team (Glen, Keating, Ryan, Peter, Andy) manages roster & photos
       for (const e of reportTeam) await sp("POST", `${base}/roleassignments/addroleassignment(principalid=${await userId(e)},roledefid=${role(3)})`);
